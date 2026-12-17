@@ -63,7 +63,7 @@ build, so parallel builds do not wait on each other for long.
   root moves its cached RPMs into the store and leaves links behind. Duplicates
   across roots collapse into one file.
 * **Never fatal.** If the store cannot be used (bad path, permissions, full
-  disk) `gbs-rs` prints `rpm store ... skipped: <reason>` as a warning and
+  disk) `gbs-rs` prints `info: rpm store ... skipped: <reason>` (not a `warning:` line, so log audits stay clean) and
   builds as before.
 
 ### Why symlinks

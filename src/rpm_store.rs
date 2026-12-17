@@ -177,13 +177,18 @@ struct Stored {
 }
 
 /// Runs a store step; a failure is reported but never fails the build.
+///
+/// A failure is logged at info level on purpose: it is a cache problem, not a
+/// build diagnostic, and tools that audit build logs count `warning:` lines.
 pub fn best_effort(what: &str, r: io::Result<Stats>) {
     match r {
         Ok(s) => log::info(&format!(
             "rpm store {what}: absorbed {}, linked {}, pruned {}",
             s.absorbed, s.seeded, s.pruned
         )),
-        Err(e) => log::warning(&format!("rpm store {what} skipped: {e}")),
+        Err(e) => log::info(&format!(
+            "rpm store {what} skipped: {e}; building without it"
+        )),
     }
 }
 

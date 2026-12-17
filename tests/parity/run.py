@@ -306,6 +306,63 @@ def section_build():
         )
 
 
+def section_gbsrun():
+    """argv of the `gbs build` invocations that agent-cli gbs-run assembles."""
+    import itertools
+
+    slot2 = ["-B", W + "/GBS-ROOT-2"]
+    for slot, clean, noinit, gcov, include_all, threads in itertools.product(
+        (False, True),
+        (False, True),
+        (False, True),
+        (False, True),
+        (False, True),
+        (None, 3, 4),
+    ):
+        if clean and noinit:
+            continue  # gbs-run never combines them
+        args = [
+            "-c",
+            W + "/case/overlay.conf",
+            "build",
+            "-A",
+            "x86_64",
+            "-P",
+            "profile.t",
+        ]
+        if slot:
+            args += slot2
+        args += ["-D", W + "/in.conf", "--overwrite"]
+        if include_all:
+            args.append("--include-all")
+        if clean:
+            args.append("--clean")
+        if noinit:
+            args.append("--noinit")
+        args.append("--ccache")
+        if gcov:
+            args += ["--define", "gcov 0", "--define", "not_gcov 1"]
+        if threads:
+            args.append("--threads=%d" % threads)
+
+        def setup():
+            build_setup()
+            open(W + "/case/overlay.conf", "w").write(
+                "[general]\ntmpdir = %s/tmp\n" % W
+            )
+
+        g = run_both(args, setup)
+        L, Rr = g["legacy"], g["rust"]
+        record(
+            "gbs-run build argv",
+            L[0] == Rr[0]
+            and L[1] == Rr[1]
+            and len(L[1]) == 1
+            and "--ccache" in L[1][0],
+            {"args": args, "legacy": L[:2] + (L[3],), "rust": Rr[:2] + (Rr[3],)},
+        )
+
+
 def section_speccheck():
     specs = sorted(glob.glob(A.tizen + "/**/*.spec", recursive=True))
     random.Random(1).shuffle(specs)
@@ -535,6 +592,7 @@ def section_export():
 write_bins()
 sections = {
     "build": section_build,
+    "gbsrun": section_gbsrun,
     "speccheck": section_speccheck,
     "conf": section_conf,
     "gbp": section_gbp,

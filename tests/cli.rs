@@ -2516,4 +2516,10 @@ fn rpm_store_can_be_disabled_and_bad_path_does_not_fail_the_build() {
         "{}",
         text(&o)
     );
+    // A cache problem is not a build warning: callers count `warning:` lines.
+    assert!(
+        !text(&o).to_lowercase().contains("warning:"),
+        "{}",
+        text(&o)
+    );
 }
