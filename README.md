@@ -1,0 +1,93 @@
+# gbs-rs
+
+A Rust port of [`gbs`](https://source.tizen.org/documentation/reference/git-build-system),
+the Tizen git build system command line tool (ported from gbs 2.1.1).
+
+`gbs-rs` has the same sub-commands and options as `gbs`, reads the same
+`~/.gbs.conf`, and runs as one native binary with no Python runtime
+(start-up is about 20 ms instead of about 310 ms). It is written in safe Rust
+(`#![forbid(unsafe_code)]`) and never builds shell command lines: external
+tools receive an argument vector, so `$`, quotes and `(` in option values stay
+literal.
+
+Added on top of gbs: a **shared RPM store** (`~/GBS-RPM`) so that several build
+roots download each binary package only once. See [docs/rpm-store.md](docs/rpm-store.md).
+
+## Status
+
+Every sub-command is ported. Some external programs are still called:
+
+| Tool | Status |
+|---|---|
+| `osc` | replaced by direct OBS REST calls over `curl` (only tested with a fake curl) |
+| `repo` | replaced by a manifest parser plus parallel `git` clones; the manifest repository comes from `GBS_MANIFEST_URL` because the old default URL is dead (use e.g. `ssh://<user>@review.tizen.org:29418/scm/manifest`) |
+| `git-buildpackage-rpm` (export) | replaced for native packages and plain upstream-branch packages; byte-identical to gbp on 8 real repos. Squash/orphan packaging, merge commits, non-ASCII or `gbp-rpm:` commits, existing Patch tags, pristine-tar, submodules and work-tree export still use gbp. `GBS_GBP=external` forces gbp. |
+| other gbp tools (import, devel, changelog, clone, pull) | still external |
+| `depanneur`, `build`, `mic` | still external |
+| `curl`, `git`, `rpm`, ... | C programs, kept on purpose |
+
+See [docs/standalone-plan.md](docs/standalone-plan.md) for the plan and why the
+rest was left out.
+
+## Install
+
+Requirements: a Rust toolchain, and for `gbs-rs build` the same host tools as
+`gbs` (`depanneur`, obs-build, `git`, `rpm`, `curl`, `sudo`).
+
+```
+cargo build --release          # target/release/gbs-rs
+cargo install --path .         # installs gbs-rs into ~/.cargo/bin
+```
+
+`mapping.conf` (used by `--full-build` / `--deps-build`) is read from
+`/usr/share/gbs`; set `GBS_DATA_DIR` to use another directory.
+
+## Quick start
+
+```
+cd my-package                      # a git repository with packaging/*.spec
+gbs-rs build -A armv7l             # build with the default profile
+gbs-rs build -A x86_64 -P tizen -B ~/GBS-ROOT-2
+```
+
+More in [docs/getting-started.md](docs/getting-started.md) and
+[docs/configuration.md](docs/configuration.md).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/getting-started.md](docs/getting-started.md) | install, first build, common commands, environment variables |
+| [docs/configuration.md](docs/configuration.md) | `.gbs.conf` layout and the options gbs-rs adds |
+| [docs/rpm-store.md](docs/rpm-store.md) | the shared RPM store: design, behaviour, troubleshooting |
+| [docs/development.md](docs/development.md) | tests, coverage, parity harness, code layout |
+| [docs/standalone-plan.md](docs/standalone-plan.md) | plan to drop the remaining external tools |
+
+## Intentional differences from the Python gbs
+
+| Area | Python gbs | gbs-rs |
+|---|---|---|
+| Running depanneur | `os.system(' '.join(cmd))` through a shell, so `$`, `(` and quotes in option values are interpreted | argv passed straight to the process, no shell |
+| `gbs -d build` | the sub-command default of `--debug` overrides the global `-d` | the two are ORed |
+| Empty `--binary-list` entries | `--binary-list=,foo` | empty entries are dropped |
+| gbp output | gbp runs in-process and uses gbs's log format | gbp CLIs run as child processes and print their own `gbp:` prefix |
+| `info` / `debug` logs | stdout | stdout (same); `warning` / `error` go to stderr |
+| HTTP | pycurl / requests | the `curl` CLI; credentials go over stdin (`--config -`), never argv |
+| Downloaded RPMs | cached per build root | shared store, see [docs/rpm-store.md](docs/rpm-store.md) |
+
+Kept on purpose: TLS verification is disabled for repository downloads and
+`passwdx` is reversible encoding, as in the original.
+
+## Known gaps
+
+* Line coverage is about 88% (target 80%). Not covered: the container-only
+  `/dev` bind-mount branch of `chroot`, the network clone of git-ref-mapping,
+  and the kvm happy path. Branch coverage is not measured.
+* Not run against a live OBS (`remotebuild`) or QuickBuild (`qbbuild`) server;
+  those commands are tested with fake `osc` / `curl` only.
+* The shared RPM store is tested with a fake `depanneur`; see
+  [docs/rpm-store.md](docs/rpm-store.md#verification-status).
+
+## License
+
+GPL-2.0-only, the same as gbs. See [LICENSE](LICENSE).
