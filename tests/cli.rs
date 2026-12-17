@@ -1741,7 +1741,23 @@ fn build_with_spec_needs_a_git_repo() {
 fn build_kvm_checks_loop_devices() {
     let e = Env::new();
     let r = e.repo();
-    let o = plain_build(&e, &r, &["--kvm", "--threads", "100000"]);
+    // The default kernel and initrd live in /usr/share/gbs, which CI lacks.
+    let (kernel, initrd) = (e.home().join("vmlinuz"), e.home().join("initrd"));
+    fs::write(&kernel, "").unwrap();
+    fs::write(&initrd, "").unwrap();
+    let o = plain_build(
+        &e,
+        &r,
+        &[
+            "--kvm",
+            "--threads",
+            "100000",
+            "--vm-kernel",
+            kernel.to_str().unwrap(),
+            "--vm-initrd",
+            initrd.to_str().unwrap(),
+        ],
+    );
     assert!(!o.status.success());
     assert!(text(&o).contains("loop device"), "{}", text(&o));
 }
