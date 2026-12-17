@@ -10,6 +10,7 @@ pub mod import;
 mod obs;
 pub mod qbbuild;
 pub mod remotebuild;
+pub mod rpm_store;
 pub mod speccheck;
 pub mod submit;
 pub mod sync;

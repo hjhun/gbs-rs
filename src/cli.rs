@@ -67,6 +67,38 @@ enum Command {
     Qbbuild(QbbuildArgs),
     /// Output reverse depends of packages
     Depends(DependsArgs),
+    /// inspect and maintain the shared RPM store (gbs-rs only)
+    #[command(name = "rpm-store")]
+    RpmStore(RpmStoreArgs),
+}
+
+#[derive(Args)]
+pub struct RpmStoreArgs {
+    #[command(subcommand)]
+    pub action: RpmStoreAction,
+}
+
+#[derive(Subcommand)]
+pub enum RpmStoreAction {
+    /// show the store location, its size and how many old versions it holds
+    Status,
+    /// move RPMs cached in build roots into the store, leaving links behind
+    Migrate {
+        /// build roots to migrate; default: ~/GBS-ROOT and ~/GBS-ROOT-*
+        roots: Vec<PathBuf>,
+        /// only report what would be moved
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// remove versions older than the newest ones
+    Prune {
+        /// versions kept per package name and architecture
+        #[arg(long, default_value_t = crate::rpm_store::KEEP_VERSIONS)]
+        keep: usize,
+        /// never remove files modified within this many hours
+        #[arg(long, default_value_t = 24)]
+        grace_hours: u64,
+    },
 }
 
 #[derive(Args)]
@@ -400,6 +432,7 @@ pub fn main() -> Result<()> {
         Command::Devel(a) => cmd::devel::main(&conf, a, debug),
         Command::Qbbuild(a) => cmd::qbbuild::main(&conf, a),
         Command::Depends(a) => cmd::depends::main(&mut conf, a, debug),
+        Command::RpmStore(a) => cmd::rpm_store::main(&conf, a),
     }
 }
 

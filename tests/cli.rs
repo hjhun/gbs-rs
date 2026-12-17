@@ -2523,3 +2523,111 @@ fn rpm_store_can_be_disabled_and_bad_path_does_not_fail_the_build() {
         text(&o)
     );
 }
+
+const RID: &str = "a1ef8c55250cb542842d7cf555564835";
+
+fn put_rpm(dir: &Path, name: &str, body: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join(name), body).unwrap();
+}
+
+fn cache(e: &Env, root: &str) -> PathBuf {
+    e.home().join(root).join("local/cache").join(RID)
+}
+
+#[test]
+fn rpm_store_status_of_an_empty_store() {
+    let e = Env::new();
+    let o = e.run(e.dir.path(), &["rpm-store", "status"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("total: 0 files"), "{}", text(&o));
+    assert!(text(&o).contains("GBS-RPM"), "{}", text(&o));
+}
+
+#[test]
+fn rpm_store_migrate_dry_run_changes_nothing_then_moves_default_roots() {
+    let e = Env::new();
+    put_rpm(&cache(&e, "GBS-ROOT"), "a-1-1.1.x86_64.rpm", "AAAA");
+    put_rpm(&cache(&e, "GBS-ROOT-2"), "a-1-1.1.x86_64.rpm", "AAAA");
+    put_rpm(&cache(&e, "GBS-ROOT-2"), "b-1-1.1.noarch.rpm", "BB");
+    put_rpm(&cache(&e, "other"), "c-1-1.1.noarch.rpm", "C");
+    let o = e.run(e.dir.path(), &["rpm-store", "migrate", "--dry-run"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("would move 3 RPMs"), "{}", text(&o));
+    assert!(!e.home().join("GBS-RPM").join(RID).exists());
+    assert!(cache(&e, "GBS-ROOT").join("a-1-1.1.x86_64.rpm").is_file());
+
+    let o = e.run(e.dir.path(), &["rpm-store", "migrate"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("processed 3 RPMs"), "{}", text(&o));
+    let store = e.home().join("GBS-RPM").join(RID);
+    assert_eq!(
+        fs::read_to_string(store.join("a-1-1.1.x86_64.rpm")).unwrap(),
+        "AAAA"
+    );
+    assert!(store.join("b-1-1.1.noarch.rpm").is_file());
+    let link = cache(&e, "GBS-ROOT-2").join("b-1-1.1.noarch.rpm");
+    assert!(link.is_symlink() && fs::read_to_string(&link).unwrap() == "BB");
+    // A root that is not named GBS-ROOT* is not touched unless given.
+    assert!(cache(&e, "other").join("c-1-1.1.noarch.rpm").is_file());
+    let o = e.run(e.dir.path(), &["rpm-store", "migrate"]);
+    assert!(text(&o).contains("processed 0 RPMs"), "{}", text(&o));
+
+    let other = e.home().join("other");
+    let o = e.run(
+        e.dir.path(),
+        &["rpm-store", "migrate", other.to_str().unwrap()],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(store.join("c-1-1.1.noarch.rpm").is_file());
+}
+
+#[test]
+fn rpm_store_prune_and_status_use_keep_and_grace() {
+    let e = Env::new();
+    let store = e.home().join("GBS-RPM").join(RID);
+    for v in ["1", "2", "3"] {
+        put_rpm(&store, &format!("a-{v}-1.1.x86_64.rpm"), v);
+    }
+    for f in fs::read_dir(&store).unwrap() {
+        let st = Command::new("touch")
+            .args(["-d", "2020-01-01"])
+            .arg(f.unwrap().path())
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let o = e.run(e.dir.path(), &["rpm-store", "status"]);
+    assert!(
+        text(&o).contains("3 files") && text(&o).contains("1 prunable"),
+        "{}",
+        text(&o)
+    );
+    let o = e.run(
+        e.dir.path(),
+        &["rpm-store", "prune", "--keep", "1", "--grace-hours", "0"],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("pruned 2 RPMs"), "{}", text(&o));
+    assert!(store.join("a-3-1.1.x86_64.rpm").is_file());
+    assert!(!store.join("a-1-1.1.x86_64.rpm").exists());
+}
+
+#[test]
+fn rpm_store_commands_fail_when_the_store_is_disabled() {
+    let e = Env::new();
+    let conf = e.home().join(".gbs.conf");
+    let orig = fs::read_to_string(&conf).unwrap();
+    fs::write(
+        &conf,
+        orig.replace("[general]\n", "[general]\nrpm_cache =\n"),
+    )
+    .unwrap();
+    for args in [vec!["status"], vec!["migrate"], vec!["prune"]] {
+        let mut a = vec!["rpm-store"];
+        a.extend(args);
+        let o = e.run(e.dir.path(), &a);
+        assert!(!o.status.success(), "{a:?}");
+        assert!(text(&o).contains("disabled"), "{}", text(&o));
+    }
+}

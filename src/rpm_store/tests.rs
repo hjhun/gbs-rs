@@ -231,3 +231,68 @@ fn an_unusable_store_path_is_reported_not_fatal() {
     assert!(s.prepare(t.path()).is_err());
     best_effort("before build", s.prepare(t.path()));
 }
+
+#[test]
+fn migrate_moves_files_without_linking_other_store_files_in() {
+    let f = fx();
+    f.download("a-1-1.1.x86_64.rpm", "A");
+    f.old("b-1-1.1.x86_64.rpm", "B");
+    assert_eq!(f.store.migrate(&f.root).unwrap(), 1);
+    assert!(f.stored("a-1-1.1.x86_64.rpm").is_file());
+    assert!(f.cache().join("a-1-1.1.x86_64.rpm").is_symlink());
+    // Unlike prepare, migrate does not populate the cache with the whole store.
+    assert!(f
+        .cache()
+        .join("b-1-1.1.x86_64.rpm")
+        .symlink_metadata()
+        .is_err());
+    assert_eq!(f.store.migrate(&f.root).unwrap(), 0);
+}
+
+#[test]
+fn pending_counts_only_real_rpm_files() {
+    let f = fx();
+    f.download("a-1-1.1.x86_64.rpm", "AAAA");
+    f.download("b-1-1.1.x86_64.rpm", "BB");
+    f.download("note.txt", "x");
+    symlink("/dev/null", f.cache().join("c-1-1.1.x86_64.rpm")).unwrap();
+    assert_eq!(pending(&f.root).unwrap(), (2, 6));
+    assert_eq!(pending(&f.root.with_file_name("none")).unwrap(), (0, 0));
+    f.store.migrate(&f.root).unwrap();
+    assert_eq!(pending(&f.root).unwrap(), (0, 0));
+}
+
+#[test]
+fn status_reports_size_and_old_versions_per_repository() {
+    let f = fx();
+    for v in ["1", "2", "3"] {
+        f.old(&format!("a-{v}-1.1.x86_64.rpm"), "xx");
+    }
+    f.old("b-1-1.1.noarch.rpm", "yyy");
+    let s = f.store.status(2).unwrap();
+    assert_eq!(
+        s,
+        vec![RepoStatus {
+            id: ID.into(),
+            files: 4,
+            bytes: 9,
+            old: 1
+        }]
+    );
+    // status never deletes.
+    assert!(f.stored("a-1-1.1.x86_64.rpm").exists());
+}
+
+#[test]
+fn prune_honours_keep_and_grace() {
+    let f = fx();
+    for v in ["1", "2", "3"] {
+        f.old(&format!("a-{v}-1.1.x86_64.rpm"), v);
+    }
+    f.put("a-0-1.1.x86_64.rpm", "0", Duration::from_secs(60));
+    assert_eq!(f.store.prune(1, PRUNE_GRACE).unwrap(), 2);
+    assert!(f.stored("a-3-1.1.x86_64.rpm").exists());
+    assert!(f.stored("a-0-1.1.x86_64.rpm").exists());
+    assert_eq!(f.store.prune(1, Duration::ZERO).unwrap(), 1);
+    assert!(!f.stored("a-0-1.1.x86_64.rpm").exists());
+}

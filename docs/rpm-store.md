@@ -99,7 +99,9 @@ info: rpm store after build: absorbed 4, linked 0, pruned 12
 
 | Task | How |
 |---|---|
-| See how much space it uses | `du -sh ~/GBS-RPM` |
+| See size and old versions | `gbs-rs rpm-store status` |
+| Move existing per-root caches into the store | `gbs-rs rpm-store migrate --dry-run`, then `gbs-rs rpm-store migrate [ROOT...]` (default roots: `~/GBS-ROOT` and `~/GBS-ROOT-*`). Only moves files and leaves links; nothing is downloaded. |
+| Remove old versions now | `gbs-rs rpm-store prune [--keep N] [--grace-hours H]` (defaults 2 and 24) |
 | Start from scratch | delete `~/GBS-RPM`; roots keep dangling links that the next build removes |
 | Stop using it | set `rpm_cache =`; links in old roots keep working while the store exists |
 | Move it | change `rpm_cache`; copy the directory first to avoid re-downloading |

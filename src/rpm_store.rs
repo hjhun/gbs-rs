@@ -134,29 +134,58 @@ impl Store {
         Ok(n)
     }
 
+    /// Moves downloads out of `build_root`'s cache without linking anything back.
+    ///
+    /// # Errors
+    /// Fails on I/O errors other than a file vanishing underneath us.
+    pub fn migrate(&self, build_root: &Path) -> io::Result<usize> {
+        let _lock = self.lock()?;
+        self.absorb_locked(&build_root.join("local/cache"))
+    }
+
+    /// Removes old versions; see [`Store::finish`] for the rules.
+    ///
+    /// # Errors
+    /// Fails on I/O errors other than a file vanishing underneath us.
+    pub fn prune(&self, keep: usize, grace: Duration) -> io::Result<usize> {
+        let _lock = self.lock()?;
+        self.prune_locked(keep, grace)
+    }
+
+    /// Size of the store and how many files `prune(keep, ..)` would consider old.
+    ///
+    /// # Errors
+    /// Fails on I/O errors other than a file vanishing underneath us.
+    pub fn status(&self, keep: usize) -> io::Result<Vec<RepoStatus>> {
+        let _lock = self.lock()?;
+        let mut out = vec![];
+        for (id, dir) in subdirs(&self.root)? {
+            let mut st = RepoStatus {
+                id,
+                files: 0,
+                bytes: 0,
+                old: 0,
+            };
+            for versions in versions_by_package(&dir)? {
+                for (i, v) in versions.iter().enumerate() {
+                    st.files += 1;
+                    st.bytes += fs::metadata(&v.path)?.len();
+                    st.old += usize::from(i >= keep);
+                }
+            }
+            out.push(st);
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
     /// Keeps the newest `keep` versions of each name and arch; older files
     /// survive while younger than `grace`.
     fn prune_locked(&self, keep: usize, grace: Duration) -> io::Result<usize> {
         let now = SystemTime::now();
         let mut n = 0;
         for (_, dir) in subdirs(&self.root)? {
-            let mut groups: BTreeMap<(String, String), Vec<Stored>> = BTreeMap::new();
-            for (name, path) in files(&dir, |m| m.is_file())? {
-                let Some(nvr) = parse_filename(&name) else {
-                    continue;
-                };
-                let mtime = fs::metadata(&path)?.modified().unwrap_or(now);
-                groups
-                    .entry((nvr.name.clone(), nvr.arch.clone()))
-                    .or_default()
-                    .push(Stored { nvr, path, mtime });
-            }
-            for mut versions in groups.into_values() {
-                versions.sort_by(|a, b| {
-                    rpmvercmp(&b.nvr.version, &a.nvr.version)
-                        .then_with(|| rpmvercmp(&b.nvr.release, &a.nvr.release))
-                        .then_with(|| b.mtime.cmp(&a.mtime))
-                });
+            for versions in versions_by_package(&dir)? {
                 for v in versions.into_iter().skip(keep) {
                     let age = now.duration_since(v.mtime).unwrap_or_default();
                     if age >= grace && fs::remove_file(&v.path).is_ok() {
@@ -167,6 +196,61 @@ impl Store {
         }
         Ok(n)
     }
+}
+
+/// RPMs in one repository directory of the store.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RepoStatus {
+    /// Directory name (md5 of the repository URL).
+    pub id: String,
+    pub files: usize,
+    pub bytes: u64,
+    /// Files beyond the newest versions that a prune would consider.
+    pub old: usize,
+}
+
+/// Real (not yet absorbed) RPM files cached in `build_root`: count and bytes.
+///
+/// # Errors
+/// Fails on I/O errors other than a missing cache directory.
+pub fn pending(build_root: &Path) -> io::Result<(usize, u64)> {
+    let (mut n, mut bytes) = (0, 0);
+    for (_, dir) in subdirs(&build_root.join("local/cache"))? {
+        for (name, path) in files(&dir, |m| m.is_file())? {
+            if is_rpm(&name) {
+                n += 1;
+                bytes += fs::metadata(&path)?.len();
+            }
+        }
+    }
+    Ok((n, bytes))
+}
+
+/// The RPMs of one repository directory grouped by (name, arch), newest first.
+fn versions_by_package(dir: &Path) -> io::Result<Vec<Vec<Stored>>> {
+    let now = SystemTime::now();
+    let mut groups: BTreeMap<(String, String), Vec<Stored>> = BTreeMap::new();
+    for (name, path) in files(dir, |m| m.is_file())? {
+        let Some(nvr) = parse_filename(&name) else {
+            continue;
+        };
+        let mtime = fs::metadata(&path)?.modified().unwrap_or(now);
+        groups
+            .entry((nvr.name.clone(), nvr.arch.clone()))
+            .or_default()
+            .push(Stored { nvr, path, mtime });
+    }
+    Ok(groups
+        .into_values()
+        .map(|mut versions| {
+            versions.sort_by(|a, b| {
+                rpmvercmp(&b.nvr.version, &a.nvr.version)
+                    .then_with(|| rpmvercmp(&b.nvr.release, &a.nvr.release))
+                    .then_with(|| b.mtime.cmp(&a.mtime))
+            });
+            versions
+        })
+        .collect())
 }
 
 /// A stored RPM considered for pruning.

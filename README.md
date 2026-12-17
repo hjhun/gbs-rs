@@ -11,7 +11,8 @@ tools receive an argument vector, so `$`, quotes and `(` in option values stay
 literal.
 
 Added on top of gbs: a **shared RPM store** (`~/GBS-RPM`) so that several build
-roots download each binary package only once. See [docs/rpm-store.md](docs/rpm-store.md).
+roots download each binary package only once (`gbs-rs rpm-store status|migrate|prune`).
+See [docs/rpm-store.md](docs/rpm-store.md).
 
 ## Status
 
