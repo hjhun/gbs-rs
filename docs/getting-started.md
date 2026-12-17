@@ -69,7 +69,7 @@ packages separately.
 | Variable | Effect |
 |---|---|
 | `TIZEN_BUILD_ROOT` | build root when `-B` is not given |
-| `GBS_DATA_DIR` | directory holding `mapping.conf` (default `/usr/share/gbs`) |
+| `GBS_DATA_DIR` | directory holding `mapping.conf`; default search: `/usr/share/gbs-rs`, then `/usr/share/gbs` |
 | `GBS_GBP` | `external` forces the gbp tools for export |
 | `GBS_MANIFEST_URL` | manifest repository for `--full-build` / `--deps-build` |
 | `VIRTUAL_ENV` | prefix containing `usr/bin/depanneur` |

@@ -16,8 +16,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 fn data_file(name: &str) -> String {
-    let dir = std::env::var("GBS_DATA_DIR").unwrap_or_else(|_| "/usr/share/gbs".into());
-    format!("{dir}/{name}")
+    s(util::data_file(name))
 }
 
 fn snapshot_url(snapshot: Option<&str>) -> Result<String> {

@@ -1,0 +1,51 @@
+.TH GBS-RS 1 "" "gbs-rs" "Tizen development"
+.SH NAME
+gbs-rs \- Rust port of the Tizen gbs build tool
+.SH SYNOPSIS
+.B gbs-rs
+[\fIOPTIONS\fR] \fICOMMAND\fR [\fIARGS\fR]
+.SH DESCRIPTION
+.B gbs-rs
+has the same sub-commands and options as
+.BR gbs ,
+the Tizen git build system, and reads the same configuration files. External
+tools are started with an argument vector, never through a shell.
+.PP
+Commands: speccheck, import, export, build, createimage, remotebuild, chroot,
+changelog, submit, clone, pull, devel, qbbuild, depends.
+Run
+.B gbs-rs \fICOMMAND\fB \-\-help
+for the options of one command.
+.SH OPTIONS
+.TP
+.BR \-c ", " \-\-conf " " \fIFILE\fR
+Use this configuration file on top of the project and user configuration.
+.TP
+.BR \-d ", " \-\-debug
+Debug output.
+.TP
+.BR \-v ", " \-\-verbose
+Verbose output.
+.SH FILES
+.TP
+.I ~/.gbs.conf
+User configuration. The \fBrpm_cache\fR key in [general] sets the shared RPM
+store (default ~/GBS-RPM; empty disables it).
+.TP
+.I /usr/share/gbs-rs
+Data files (mapping.conf, QuickBuild template).
+.TP
+.I /usr/share/doc/gbs-rs
+Guides: getting started, configuration, RPM store, development.
+.SH ENVIRONMENT
+.TP
+.B GBS_DATA_DIR
+Directory searched first for data files.
+.TP
+.B GBS_GBP
+Set to \fBexternal\fR to use the gbp tools for export.
+.TP
+.B TIZEN_BUILD_ROOT
+Build root when \-B is not given.
+.SH SEE ALSO
+.BR gbs (1)

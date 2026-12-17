@@ -1,0 +1,93 @@
+name: Release
+# Tag vX.Y.Z or vX.Y.Z-N builds gbs-rs_X.Y.Z-N_{amd64,arm64}.deb and publishes them.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {arch: amd64, target: x86_64-unknown-linux-gnu, objdump: objdump}
+          - {arch: arm64, target: aarch64-unknown-linux-gnu, objdump: aarch64-linux-gnu-objdump}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Version from tag
+        run: |
+          tag=${GITHUB_REF_NAME#v}
+          [[ "$tag" == *-* ]] || tag="$tag-1"
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+      - name: Cross tools
+        if: matrix.arch == 'arm64'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-user
+      - name: Tests (amd64 only)
+        if: matrix.arch == 'amd64'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Build deb
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          OBJDUMP: ${{ matrix.objdump }}
+        run: packaging/deb/build-deb.sh ${{ matrix.target }} ${{ matrix.arch }} "$VERSION" dist
+      - name: Lint
+        run: |
+          sudo apt-get install -y lintian
+          lintian --fail-on error --tag-display-limit 0 dist/*.deb
+      - name: Smoke test
+        run: |
+          d=$(mktemp -d)
+          dpkg-deb -x dist/*.deb "$d"
+          dpkg-deb -I dist/*.deb
+          if [ "${{ matrix.arch }}" = amd64 ]; then
+            "$d/usr/bin/gbs-rs" --version
+            "$d/usr/bin/gbs-rs" build --help > /dev/null
+          else
+            file "$d/usr/bin/gbs-rs" | grep -q aarch64
+            qemu-aarch64 -L /usr/aarch64-linux-gnu "$d/usr/bin/gbs-rs" --version
+          fi
+          test -f "$d/usr/share/gbs-rs/mapping.conf"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+  publish:
+    needs: deb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum *.deb > SHA256SUMS && cat SHA256SUMS && cd ..
+          cat > notes.md <<'EOF'
+          Rust port of the Tizen `gbs` build tool, with a shared RPM store for build roots.
+
+          Install (Ubuntu 24.04 or newer, with the Tizen tools apt repository configured):
+
+              sudo apt install ./gbs-rs_<version>_amd64.deb
+
+          The binary is `gbs-rs` and installs next to `gbs`. See the README and docs/ for usage
+          and docs/packaging.md for how these packages are built. Verify downloads with SHA256SUMS.
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/SHA256SUMS \
+            --title "gbs-rs $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

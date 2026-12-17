@@ -1,0 +1,36 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<com.pmease.quickbuild.BuildRequest>
+  <configurationId>${configuration_id}</configurationId>
+  <respectBuildCondition>false</respectBuildCondition>
+  <priority>5</priority>
+  <variables>
+    <entry>
+      <string>BUILD_TYPE</string>
+      <string>${build_type}</string>
+    </entry>
+    <entry>
+      <string>REPO_TYPE</string>
+      <string>${repo_type}</string>
+    </entry>
+    <entry>
+      <string>BUILD_REFERENCE</string>
+      <string>${build_reference}</string>
+    </entry>
+    <entry>
+      <string>SNAPSHOT_NUM</string>
+      <string>${snapshot_num}</string>
+    </entry>
+    <entry>
+      <string>BUILD_PKG_LIST_ADD</string>
+      <string>${build_pkg_list_add}</string>
+    </entry>
+    <entry>
+      <string>BUILD_PKG_LIST_MODIFY</string>
+      <string>${build_pkg_list_modify}</string>
+    </entry>
+    <entry>
+      <string>BUILD_PKG_LIST_RM</string>
+      <string>${build_pkg_list_rm}</string>
+    </entry>
+  </variables>
+</com.pmease.quickbuild.BuildRequest>

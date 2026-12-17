@@ -31,6 +31,24 @@ rest was left out.
 
 ## Install
 
+### Debian package (Ubuntu 24.04 or newer)
+
+Download `gbs-rs_<version>_amd64.deb` or `..._arm64.deb` from the
+[Releases](https://github.com/hjhun/gbs-rs/releases) page, check it against
+`SHA256SUMS`, and install:
+
+```
+sha256sum -c --ignore-missing SHA256SUMS
+sudo apt install ./gbs-rs_2.1.1-1_amd64.deb
+```
+
+The package depends on the Tizen tools (`depanneur`, `git-buildpackage-rpm`,
+`librpm-tizen`), the same set as `gbs`, so the Tizen tools apt repository must
+be configured. It needs glibc 2.39 or newer. The binary is `/usr/bin/gbs-rs`;
+it installs next to `gbs`. See [docs/packaging.md](docs/packaging.md).
+
+### From source
+
 Requirements: a Rust toolchain, and for `gbs-rs build` the same host tools as
 `gbs` (`depanneur`, obs-build, `git`, `rpm`, `curl`, `sudo`).
 
@@ -40,7 +58,8 @@ cargo install --path .         # installs gbs-rs into ~/.cargo/bin
 ```
 
 `mapping.conf` (used by `--full-build` / `--deps-build`) is read from
-`/usr/share/gbs`; set `GBS_DATA_DIR` to use another directory.
+`$GBS_DATA_DIR` if set, otherwise from `/usr/share/gbs-rs`, then
+`/usr/share/gbs`.
 
 ## Quick start
 
@@ -60,6 +79,7 @@ More in [docs/getting-started.md](docs/getting-started.md) and
 | [docs/getting-started.md](docs/getting-started.md) | install, first build, common commands, environment variables |
 | [docs/configuration.md](docs/configuration.md) | `.gbs.conf` layout and the options gbs-rs adds |
 | [docs/rpm-store.md](docs/rpm-store.md) | the shared RPM store: design, behaviour, troubleshooting |
+| [docs/packaging.md](docs/packaging.md) | building the .deb packages and publishing a release |
 | [docs/development.md](docs/development.md) | tests, coverage, parity harness, code layout |
 | [docs/standalone-plan.md](docs/standalone-plan.md) | plan to drop the remaining external tools |
 

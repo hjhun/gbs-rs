@@ -91,13 +91,14 @@ fn render(template: &str, config_id: &str, vars: &BTreeMap<String, String>) -> R
 }
 
 fn template_path(configured: Option<&str>) -> Result<String> {
-    let installed = "/usr/share/gbs/trigger-qb-config-template.xml";
-    for p in configured.into_iter().chain([installed]) {
+    let installed = crate::util::data_file("trigger-qb-config-template.xml");
+    let installed = installed.to_string_lossy();
+    for p in configured.into_iter().chain([installed.as_ref()]) {
         if Path::new(p).exists() {
             return Ok(p.to_string());
         }
     }
-    gbs("Template file not found. Please install gbs or specify --template")
+    gbs("Template file not found. Please install gbs-rs or specify --template")
 }
 
 /// Sends one request and returns (HTTP status, body).

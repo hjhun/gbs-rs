@@ -30,6 +30,33 @@ pub fn abspath(p: impl AsRef<Path>) -> PathBuf {
     out
 }
 
+/// Directories searched for installed data files, in order.
+pub const DATA_DIRS: [&str; 2] = ["/usr/share/gbs-rs", "/usr/share/gbs"];
+
+/// Locates an installed data file such as `mapping.conf`.
+///
+/// `env_dir` (from `GBS_DATA_DIR`) wins without checking. Otherwise the first of
+/// `dirs` that has the file is used; when none has it, the first directory is
+/// returned so error messages name the preferred install location.
+pub fn find_data_file(env_dir: Option<&str>, dirs: &[&str], name: &str) -> PathBuf {
+    if let Some(dir) = env_dir {
+        return Path::new(dir).join(name);
+    }
+    dirs.iter()
+        .map(|d| Path::new(d).join(name))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| Path::new(dirs.first().copied().unwrap_or(".")).join(name))
+}
+
+/// [`find_data_file`] with `GBS_DATA_DIR` and the standard install directories.
+pub fn data_file(name: &str) -> PathBuf {
+    find_data_file(
+        std::env::var("GBS_DATA_DIR").ok().as_deref(),
+        &DATA_DIRS,
+        name,
+    )
+}
+
 /// Path as an owned string (lossy).
 pub fn s(p: impl AsRef<Path>) -> String {
     p.as_ref().to_string_lossy().into_owned()
@@ -308,5 +335,33 @@ mod tests {
             "WC.UNTRACKED"
         )
         .is_err());
+    }
+
+    #[test]
+    fn data_file_lookup_order() {
+        let a = tree(&["mapping.conf"]);
+        let b = tree(&["mapping.conf", "only-b.xml"]);
+        let (da, db) = (s(a.path().join("packaging")), s(b.path().join("packaging")));
+        let dirs = [da.as_str(), db.as_str()];
+        // GBS_DATA_DIR wins, even when the file is missing there.
+        assert_eq!(
+            find_data_file(Some("/x"), &dirs, "mapping.conf"),
+            Path::new("/x/mapping.conf")
+        );
+        // The first directory that has the file wins.
+        assert_eq!(
+            find_data_file(None, &dirs, "mapping.conf"),
+            a.path().join("packaging/mapping.conf")
+        );
+        // Falls back to a later directory.
+        assert_eq!(
+            find_data_file(None, &dirs, "only-b.xml"),
+            b.path().join("packaging/only-b.xml")
+        );
+        // Missing everywhere: report the preferred location.
+        assert_eq!(
+            find_data_file(None, &dirs, "none"),
+            a.path().join("packaging/none")
+        );
     }
 }
