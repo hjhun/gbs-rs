@@ -104,6 +104,14 @@ impl Env {
                 },
             )
             .env(
+                "GBS_DEPANNEUR",
+                if self.dir.path().join("native_depanneur").exists() {
+                    "native"
+                } else {
+                    "external"
+                },
+            )
+            .env(
                 "GBS_MANIFEST_URL",
                 fs::read_to_string(self.dir.path().join("manifest_url")).unwrap_or_else(|_| {
                     format!("file://{}", self.dir.path().join("manifest").display())
@@ -215,6 +223,47 @@ fn build_propagates_depanneur_failure() {
     );
     assert!(!o.status.success());
     assert!(text(&o).contains("error:"));
+}
+
+#[test]
+fn native_build_runs_in_process() {
+    let e = Env::new();
+    fs::write(e.dir.path().join("native_depanneur"), "").unwrap();
+    let r = e.repo();
+    let o = e.run(
+        &r,
+        &["build", "-A", "x86_64", "--noinit", "--spec-check", "off"],
+    );
+    // the native code ran: it reports the missing build root itself
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("Please build without --noinit first"),
+        "{}",
+        text(&o)
+    );
+    assert!(!e.recorded().contains("depanneur"), "{}", e.recorded());
+}
+
+#[test]
+fn native_build_falls_back_for_unsupported_options() {
+    let e = Env::new();
+    fs::write(e.dir.path().join("native_depanneur"), "").unwrap();
+    let r = e.repo();
+    let o = e.run(
+        &r,
+        &[
+            "build",
+            "-A",
+            "x86_64",
+            "--noinit",
+            "--preordered-list",
+            "a,b",
+            "--spec-check",
+            "off",
+        ],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(e.recorded().starts_with("depanneur"), "{}", e.recorded());
 }
 
 #[test]

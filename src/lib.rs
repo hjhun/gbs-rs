@@ -7,6 +7,7 @@
 pub mod cli;
 pub mod cmd;
 pub mod conf;
+pub mod depanneur;
 pub mod error;
 pub mod git;
 pub mod http;

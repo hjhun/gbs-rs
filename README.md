@@ -24,7 +24,7 @@ Every sub-command is ported. Some external programs are still called:
 | `repo` | replaced by a manifest parser plus parallel `git` clones; the manifest repository comes from `GBS_MANIFEST_URL` because the old default URL is dead (use e.g. `ssh://<user>@review.tizen.org:29418/scm/manifest`) |
 | `git-buildpackage-rpm` (export) | replaced for native packages and plain upstream-branch packages; byte-identical to gbp on 8 real repos. Squash/orphan packaging, merge commits, non-ASCII or `gbp-rpm:` commits, existing Patch tags, pristine-tar, submodules and work-tree export still use gbp. `GBS_GBP=external` forces gbp. |
 | other gbp tools (import, devel, changelog, clone, pull) | still external |
-| `depanneur`, `build`, `mic` | still external |
+| `depanneur` (`depends`) | replaced for git-style trees with rpm repositories; XML output identical to the Perl tool on the tested trees. `local.yaml` repositories, other styles, non-rpm packages and dependency cycles still use depanneur. `GBS_DEPANNEUR=external` forces depanneur. `gbs build` runs in process by default (checked with real root builds on x86_64; unsupported options fall back to depanneur); `mic` is still external |
 | `curl`, `git`, `rpm`, ... | C programs, kept on purpose |
 
 See [docs/standalone-plan.md](docs/standalone-plan.md) for the plan and why the

@@ -561,11 +561,50 @@ fn build_one(conf: &Config, a: &BuildArgs, env: &BuildEnv, t: &Target) -> Result
     if let Some(st) = &store {
         rpm_store::best_effort("before build", st.prepare(&root));
     }
-    let code = proc::run(&argv, None);
+    let code = match native_build(&argv, &root) {
+        Some(code) => Ok(code),
+        None => proc::run(&argv, None),
+    };
     if let Some(st) = &store {
         rpm_store::best_effort("after build", st.finish(&root, KEEP_VERSIONS, PRUNE_GRACE));
     }
     code
+}
+
+/// Runs the build in process unless `GBS_DEPANNEUR=external` forces the Perl
+/// tool or an argument is one the port does not handle; `None` means run Perl.
+fn native_build(argv: &[String], root: &Path) -> Option<i32> {
+    use crate::depanneur::argv::parse;
+    use crate::depanneur::build::{run, Outcome};
+    use crate::depanneur::repomd::CurlFetcher;
+    use crate::depanneur::results::SystemSudo;
+    if std::env::var("GBS_DEPANNEUR").as_deref() == Ok("external") {
+        return None;
+    }
+    // a personality wrapper (linux32 ...) comes before the program name
+    let start = argv.iter().position(|w| w.ends_with("depanneur"))?;
+    if start != 0 {
+        log::info("using depanneur: build needs a personality wrapper");
+        return None;
+    }
+    let run_cfg = match parse(&argv[1..], root) {
+        Ok(r) => r,
+        Err(why) => {
+            log::info(&format!("using depanneur: {why}"));
+            return None;
+        }
+    };
+    match run(&run_cfg, std::sync::Arc::new(SystemSudo), &CurlFetcher) {
+        Ok(Outcome::Status(code)) => Some(code),
+        Ok(Outcome::External(why)) => {
+            log::info(&format!("using depanneur: {why}"));
+            None
+        }
+        Err(e) => {
+            log::error(&e);
+            Some(1)
+        }
+    }
 }
 
 /// The shared RPM store from `[general] rpm_cache`; an empty value turns it off.
