@@ -26,8 +26,55 @@ pub fn setup() -> Option<(String, PathBuf, Vec<PathBuf>)> {
     (conf.exists() && !repos.is_empty()).then(|| ("x86_64".to_string(), conf, repos))
 }
 
-/// Binary package names of the repositories that have dependencies of their own.
-pub fn binary_names(repos: &[PathBuf]) -> Vec<String> {
+/// Binary package names of the repositories that have dependencies of their own
+/// and whose build dependencies can be expanded together (cached snapshots of
+/// different repositories do not always fit, and a name that cannot be
+/// installed makes every package that uses it fail to build).
+pub fn binary_names(conf: &Path, repos: &[PathBuf]) -> Vec<String> {
+    use gbs_rs::depanneur::arch_policy;
+    use gbs_rs::depanneur::buildconf::read_config_dist;
+    use gbs_rs::depanneur::depsolve::Solver;
+    use gbs_rs::depanneur::repocache::{refresh_repo, RefreshOptions};
+    let all = all_binary_names(repos);
+    let archs = arch_policy("x86_64").expect("policy");
+    let dist = conf
+        .file_stem()
+        .expect("stem")
+        .to_string_lossy()
+        .into_owned();
+    let cfg = read_config_dist(
+        Some(&dist),
+        Some(&archs.join(":")),
+        Some(&conf.parent().expect("dir").display().to_string()),
+        "x86_64",
+    )
+    .expect("config");
+    let mut cache = String::new();
+    for r in repos {
+        cache.push_str(
+            &createrepomddeps(r.to_str().expect("utf8"), Path::new("/nonexistent"), &NoNet)
+                .expect("repo"),
+        );
+        cache.push_str("D:\n");
+    }
+    let mut repo = refresh_repo(
+        &cache,
+        &RefreshOptions {
+            archs: &archs,
+            exportfilter: &cfg.exportfilter,
+            dofileprovides: !cfg.fileprovides.is_empty(),
+            use_higher_deps: false,
+        },
+    )
+    .expect("repo");
+    repo.index(&cfg.fileprovides);
+    let mut solver = Solver::new(&cfg, repo);
+    all.into_iter()
+        .filter(|n| solver.get_build(&[], std::slice::from_ref(n)).is_ok())
+        .collect()
+}
+
+fn all_binary_names(repos: &[PathBuf]) -> Vec<String> {
     let mut names = Vec::new();
     for r in repos {
         let t = createrepomddeps(r.to_str().expect("utf8"), Path::new("/nonexistent"), &NoNet)
@@ -91,7 +138,12 @@ pub fn make_tree(root: &Path, names: &[String], n: usize, seed: u64, cycle: bool
         if cycle && i == 0 && n > 1 {
             wanted.push(subs[n - 1].clone());
         }
-        wanted.push(names[rng.next(names.len())].clone());
+        // a repository name some package of the tree provides would add a
+        // dependency edge (possibly a cycle) the generator does not intend
+        let extra = names[rng.next(names.len())].clone();
+        if cycle || !subs.contains(&extra) {
+            wanted.push(extra);
+        }
         for w in wanted {
             spec.push_str(&format!("BuildRequires: {w}\n"));
         }

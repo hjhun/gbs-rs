@@ -177,7 +177,7 @@ fn build_matches_depanneur() {
         .expect("stem")
         .to_string_lossy()
         .into_owned();
-    let names = binary_names(&repos);
+    let names = binary_names(&conf, &repos);
     for case in CASES {
         let tmp = tempfile::tempdir().expect("tmp");
         let t = tmp.path();

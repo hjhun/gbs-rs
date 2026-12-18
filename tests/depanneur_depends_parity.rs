@@ -65,7 +65,7 @@ fn depends_xml_matches_depanneur() {
         eprintln!("skip: no GBS build root with cached repositories");
         return;
     };
-    let names = binary_names(&repos);
+    let names = binary_names(&conf, &repos);
     let mut with_edges = 0;
     for (seed, n) in [(1u64, 6usize), (2, 10), (3, 14), (4, 8)] {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -75,7 +75,13 @@ fn depends_xml_matches_depanneur() {
         let po = opts(&root, &pb, &conf, &repos);
         let ro = opts(&root, &rb, &conf, &repos);
         assert!(perl(&po), "depanneur failed (seed {seed})");
-        assert_eq!(run(&ro, &NoNet).expect("rust"), Outcome::Done);
+        match run(&ro, &NoNet).expect("rust") {
+            Outcome::Done => {}
+            // a cycle through repository packages is broken by the Perl tool
+            // itself; the native port hands such trees over on purpose
+            Outcome::External(why) if why.contains("cycle") => continue,
+            other => panic!("seed {seed}: {other:?}"),
+        }
         let (pd, prd) = xmls(&pb, &po);
         let (rd, rrd) = xmls(&rb, &ro);
         assert_eq!(rd, pd, "pkgdepends differs (seed {seed})");
@@ -96,7 +102,7 @@ fn cyclic_trees_fall_back_to_the_perl_tool() {
         eprintln!("skip: no GBS build root with cached repositories");
         return;
     };
-    let names = binary_names(&repos);
+    let names = binary_names(&conf, &repos);
     for seed in 1..40u64 {
         let tmp = tempfile::tempdir().expect("tmp");
         let root = tmp.path().join("tree");

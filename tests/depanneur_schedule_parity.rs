@@ -207,7 +207,7 @@ fn build_order_matches_depanneur() {
         eprintln!("skip: no GBS build root with cached repositories");
         return;
     };
-    let names = binary_names(&repos);
+    let names = binary_names(&conf, &repos);
     let mut with_edges = 0;
     for (seed, n) in [(21u64, 8usize), (22, 12), (23, 10)] {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -224,7 +224,10 @@ fn build_order_matches_depanneur() {
             "seed {seed}"
         );
         // the second package of the order fails; the others go on
-        let victim = want.builds.get(1).cloned().expect("two packages");
+        let victim =
+            want.builds.get(1).cloned().unwrap_or_else(|| {
+                panic!("two packages expected, depanneur said:\n{}", want.output)
+            });
         let want = perl(
             &conf,
             &repos,
@@ -263,7 +266,7 @@ fn circles_match_depanneur() {
     let Some((_, conf, repos)) = setup() else {
         return;
     };
-    let names = binary_names(&repos);
+    let names = binary_names(&conf, &repos);
     for seed in 1..40u64 {
         let tmp = tempfile::tempdir().expect("tmp");
         let tree = tmp.path().join("tree");
