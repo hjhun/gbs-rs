@@ -68,6 +68,18 @@ impl World {
 
     /// Builds a source rpm; `tarball` adds an upstream archive.
     fn srpm(&self, name: &str, version: &str, tarball: bool, packager: Option<&str>) -> PathBuf {
+        self.srpm_with_patches(name, version, tarball, packager, &[])
+    }
+
+    /// Like [`World::srpm`] with `Patch<N>:` / `%patch<N> -p1` for each (file, content).
+    fn srpm_with_patches(
+        &self,
+        name: &str,
+        version: &str,
+        tarball: bool,
+        packager: Option<&str>,
+        patches: &[(&str, &str)],
+    ) -> PathBuf {
         let top = self.dir.path().join(format!("rpm-{name}-{version}"));
         for d in ["SOURCES", "SPECS", "SRPMS", "BUILD", "RPMS"] {
             fs::create_dir_all(top.join(d)).unwrap();
@@ -97,9 +109,19 @@ impl World {
         if tarball {
             spec.push_str(&format!("Source0: {name}-{version}.tar.gz\n"));
         }
-        spec.push_str(&format!(
-            "Source1: {name}.manifest\n%description\nd\n%prep\n%build\n%install\n%files\n"
-        ));
+        spec.push_str(&format!("Source1: {name}.manifest\n"));
+        for (i, (file, content)) in patches.iter().enumerate() {
+            spec.push_str(&format!("Patch{i}: {file}\n"));
+            fs::write(top.join("SOURCES").join(file), content).unwrap();
+        }
+        spec.push_str("%description\nd\n%prep\n");
+        if tarball {
+            spec.push_str("%setup -q\n");
+        }
+        for (i, (file, _)) in patches.iter().enumerate() {
+            spec.push_str(&format!("# {file}\n%patch{i} -p1\n"));
+        }
+        spec.push_str("%build\n%install\n%files\n");
         fs::write(top.join(format!("SPECS/{name}.spec")), spec).unwrap();
         sh(
             &top,
@@ -243,4 +265,44 @@ fn dirty_repository_is_refused_and_left_alone() {
     let (ok, _) = w.gbs(&repo, true, &s);
     assert!(!ok);
     assert_eq!(sh(&repo, "git tag; git branch --list").trim(), "* master");
+}
+
+const PLAIN: &str = "--- a/README\n+++ b/README\n@@ -1 +1,2 @@\n readme 1.2\n+plain line\n";
+const MAIL: &str = "From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001\nFrom: Pat Ch <pat@example.com>\nDate: Tue, 3 Mar 2020 10:11:12 +0900\nSubject: [PATCH] add a second line\n\nLonger explanation\nof the change.\n---\n README | 1 +\n 1 file changed, 1 insertion(+)\n\ndiff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1,2 +1,3 @@\n readme 1.2\n plain line\n+mail line\n";
+const BROKEN: &str = "--- a/README\n+++ b/README\n@@ -1 +1 @@\n-does not match\n+x\n";
+
+#[test]
+fn patches_are_imported_and_removed_from_the_spec() {
+    let Some(w) = World::new() else { return };
+    let s = w.srpm_with_patches(
+        "demo",
+        "1.2",
+        true,
+        Some("Dev Eloper <dev@example.com>"),
+        &[("0001-plain.patch", PLAIN), ("0002-mail.patch", MAIL)],
+    );
+    compare(&w, &[(&s, true)]);
+    let (g, n) = repos(&w, "demo");
+    assert_eq!(g, n, "gbp:\n{g}\nnative:\n{n}");
+    assert!(g.contains("Autoremove imported patches"), "{g}");
+    assert!(g.contains("Pat Ch|pat@example.com"), "{g}");
+}
+
+#[test]
+fn patch_without_packager_and_header() {
+    let Some(w) = World::new() else { return };
+    let s = w.srpm_with_patches("demo", "1.2", true, None, &[("fix.patch", PLAIN)]);
+    compare(&w, &[(&s, true)]);
+    let (g, n) = repos(&w, "demo");
+    assert_eq!(g, n, "gbp:\n{g}\nnative:\n{n}");
+}
+
+#[test]
+fn a_patch_that_does_not_apply_leaves_the_same_state_as_gbp() {
+    let Some(w) = World::new() else { return };
+    let s = w.srpm_with_patches("demo", "1.2", true, None, &[("bad.patch", BROKEN)]);
+    compare(&w, &[(&s, true)]);
+    let (g, n) = repos(&w, "demo");
+    assert_eq!(g, n, "gbp:\n{g}\nnative:\n{n}");
+    assert!(!g.contains("vendor/1.2-3"), "{g}");
 }

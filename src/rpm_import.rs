@@ -9,6 +9,7 @@
 use crate::error::{gbs, Result};
 use crate::log;
 use crate::rpm_ch::gbp_conf_has_settings;
+use crate::rpm_patches;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,9 @@ pub struct Options {
 pub enum Outcome {
     /// Imported, or skipped because the version already exists.
     Done,
+    /// The patches did not apply; the sources are imported without them
+    /// (`git-import-srpm` exits with 2 here).
+    PatchesFailed,
     /// Not handled in process; nothing was modified.
     Unsupported(String),
 }
@@ -224,6 +228,8 @@ struct Spec {
     /// `Source` number -> file name
     sources: BTreeMap<i64, String>,
     has_patches: bool,
+    /// `Patch` number (-1 without one) -> file name
+    patches: Vec<(i64, String)>,
 }
 
 fn parse_spec(spec: &Path) -> Option<Spec> {
@@ -244,20 +250,29 @@ fn parse_spec(spec: &Path) -> Option<Spec> {
     let packager = l.next()?.to_string();
     let has_patches = l.next().is_some();
     let expanded = rpmspec(spec, &["-P"])?;
-    let tag = Regex::new(r"(?i)^source([0-9]+)?\s*:\s*(\S(?:.*\S)?)\s*$").ok()?;
+    let tag = Regex::new(r"(?i)^(source|patch)([0-9]+)?\s*:\s*(\S(?:.*\S)?)\s*$").ok()?;
     let directive = Regex::new(
         r"^%(package|description|prep|build|install|clean|check|pre|preun|post|postun|verifyscript|files|changelog|triggerin|triggerpostin|triggerun|triggerpostun)([0-9]+)?(\s|$)",
     )
     .ok()?;
     let mut sources = BTreeMap::new();
+    let mut patches = Vec::new();
     for line in expanded.lines() {
         if directive.is_match(line) {
             break;
         }
         if let Some(m) = tag.captures(line) {
-            let num = m.get(1).map_or(Some(0), |n| n.as_str().parse().ok())?;
-            let value = m[2].rsplit('/').next().unwrap_or("").to_string();
-            sources.insert(num, value);
+            let is_source = m[1].eq_ignore_ascii_case("source");
+            let default = if is_source { 0 } else { -1 };
+            let num = m
+                .get(2)
+                .map_or(Some(default), |n| n.as_str().parse().ok())?;
+            let value = m[3].rsplit('/').next().unwrap_or("").to_string();
+            if is_source {
+                sources.insert(num, value);
+            } else {
+                patches.push((num, value));
+            }
         }
     }
     Some(Spec {
@@ -270,6 +285,7 @@ fn parse_spec(spec: &Path) -> Option<Spec> {
         packager: (packager != "(none)").then_some(packager),
         sources,
         has_patches,
+        patches,
     })
 }
 
@@ -396,6 +412,132 @@ fn commit_dir(
     Ok(commit)
 }
 
+/// `import_spec_patches`: false if a patch did not apply (HEAD is restored).
+fn import_patches(
+    repo: &Path,
+    gitdir: &Path,
+    pkg_dir: &Path,
+    plan: &rpm_patches::Plan,
+    spec_name: &str,
+    packaging_dir: &str,
+    packager: &Option<Ident>,
+) -> Result<bool> {
+    let _ = gitdir;
+    let orig_head = git_ok(repo, &["rev-parse", "HEAD"])?.trim().to_string();
+    let apply = || -> Result<()> {
+        for p in &plan.series {
+            let path = pkg_dir.join(&p.file);
+            let path_s = path.to_string_lossy().into_owned();
+            let info = mailinfo(repo, &path)?;
+            let get = |k: &str| info.0.get(k).cloned();
+            let (mut name, mut email, mut date) = (get("author"), get("email"), get("date"));
+            if name.as_deref().unwrap_or("").is_empty() || email.as_deref().unwrap_or("").is_empty()
+            {
+                if let Some(a) = packager {
+                    log::warning(&format!(
+                        "Patch '{}' has no authorship information, using '{} <{}>'",
+                        p.file, a.name, a.email
+                    ));
+                    name = Some(a.name.clone());
+                    email = Some(a.email.clone());
+                    date = None;
+                } else {
+                    log::warning(&format!("Patch '{}' has no authorship information", p.file));
+                }
+            }
+            let subject = get("subject").unwrap_or_else(|| subject_from_filename(&p.file));
+            let strip = format!("-p{}", p.strip);
+            git_ok(repo, &["apply", "--index", &strip, &path_s])?;
+            let tree = git_ok(repo, &["write-tree"])?.trim().to_string();
+            let head = git_ok(repo, &["rev-parse", "HEAD"])?.trim().to_string();
+            let msg = format!("{subject}\n\n{}", info.1);
+            let mut env: Vec<(&str, &str)> = Vec::new();
+            for (k, v) in [
+                ("GIT_AUTHOR_NAME", &name),
+                ("GIT_AUTHOR_EMAIL", &email),
+                ("GIT_AUTHOR_DATE", &date),
+            ] {
+                if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
+                    env.push((k, v));
+                }
+            }
+            let commit = git_env(repo, &["commit-tree", &tree, "-p", &head], &env, Some(&msg))?
+                .trim()
+                .to_string();
+            git_ok(
+                repo,
+                &[
+                    "update-ref",
+                    "-m",
+                    &format!("gbp-pq import {path_s}"),
+                    "HEAD",
+                    &commit,
+                ],
+            )?;
+        }
+        Ok(())
+    };
+    if apply().is_err() {
+        git_ok(repo, &["reset", "--quiet", "--hard", &orig_head, "--"])?;
+        log::error("Patch(es) didn't apply, you need apply and commit manually");
+        return Ok(false);
+    }
+    log::info("Removing imported patch files from spec and packaging dir");
+    let dir = repo.join(packaging_dir);
+    for p in &plan.series {
+        let _ = std::fs::remove_file(dir.join(&p.file));
+    }
+    std::fs::write(dir.join(spec_name), &plan.new_spec)?;
+    git_ok(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!(
+                "\nAutoremove imported patches from packaging\n\nRemoved all imported patches from {spec_name}\nand patch files from the packaging dir.\n"
+            ),
+            "-a",
+        ],
+    )?;
+    Ok(true)
+}
+
+/// `git mailinfo -k`: the header fields (lower-cased keys) and the body.
+fn mailinfo(repo: &Path, patch: &Path) -> Result<(BTreeMap<String, String>, String)> {
+    let body = tempfile::NamedTempFile::new()?;
+    let out = Command::new("git")
+        .args(["mailinfo", "-k"])
+        .arg(body.path())
+        .arg("/dev/null")
+        .current_dir(repo)
+        .stdin(std::fs::File::open(patch)?)
+        .stderr(Stdio::null())
+        .output()?;
+    let mut info = BTreeMap::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.contains(':') {
+            if let Some((h, v)) = line.split_once(' ') {
+                let key = h.trim_end_matches(':').to_lowercase();
+                info.insert(key, v.trim().to_string());
+            }
+        }
+    }
+    Ok((
+        info,
+        String::from_utf8_lossy(&std::fs::read(body.path())?).into_owned(),
+    ))
+}
+
+fn subject_from_filename(file: &str) -> String {
+    let base = match file.rsplit_once('.') {
+        Some((b, e)) if e == "diff" || e == "patch" => b,
+        _ => file,
+    };
+    let s = base.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-');
+    if s.is_empty() { base } else { s }.to_string()
+}
+
 fn force_to_branch_head(repo: &Path, branch: &str) -> Result<()> {
     let cur = git_try(repo, &["symbolic-ref", "--short", "HEAD"]).map(|s| s.trim().to_string());
     if cur.as_deref() == Some(branch) {
@@ -497,9 +639,19 @@ pub fn run_import(o: &Options) -> Result<Outcome> {
     let Some(spec) = parse_spec(&extract.join(&spec_name)) else {
         unsupported!("cannot parse the spec file");
     };
-    if spec.has_patches && o.patch_import {
-        unsupported!("patch import");
-    }
+    let orig_present_for_patches = guess_orig(&spec).is_some();
+    let patch_plan = if spec.has_patches && o.patch_import && orig_present_for_patches {
+        let text = std::fs::read_to_string(extract.join(&spec_name)).unwrap_or_default();
+        let Some(p) = rpm_patches::plan(&text, &spec.patches) else {
+            unsupported!("patch import");
+        };
+        if p.series.iter().any(|f| !extract.join(&f.file).is_file()) {
+            unsupported!("patch file missing");
+        }
+        Some(p)
+    } else {
+        None
+    };
     let orig = guess_orig(&spec);
     if let Some(f) = &orig {
         if archive_info(f).1 != Some("tar") {
@@ -677,7 +829,7 @@ pub fn run_import(o: &Options) -> Result<Outcome> {
         log::info(&format!("Will create missing branch '{PACKAGING_BRANCH}'"));
     }
     let msg = format!("{VENDOR} release {}", spec.ver.full());
-    let commit = if let Some(up) = &upstream_commit {
+    let mut commit = if let Some(up) = &upstream_commit {
         let sub = unpacked.join(&o.packaging_dir);
         copy_dir_files(&pkg_dir, &sub)?;
         let c = commit_dir(
@@ -702,6 +854,21 @@ pub fn run_import(o: &Options) -> Result<Outcome> {
             &author,
         )?
     };
+    if let (Some(plan), Some(_)) = (&patch_plan, &upstream_commit) {
+        log::info(&format!("Importing patches to '{PACKAGING_BRANCH}' branch"));
+        if !import_patches(
+            &repo,
+            &gitdir,
+            &pkg_dir,
+            plan,
+            &spec_name,
+            &o.packaging_dir,
+            &author,
+        )? {
+            return Ok(Outcome::PatchesFailed);
+        }
+        commit = PACKAGING_BRANCH.to_string();
+    }
     git_ok(&repo, &["tag", "-m", &msg, &packaging_tag, &commit])?;
     force_to_branch_head(&repo, PACKAGING_BRANCH)?;
     log::info(&format!(

@@ -98,6 +98,10 @@ fn import_one(conf: &Config, args: &ImportArgs, path: &str, debug: bool) -> Resu
         };
         match rpm_import::run_import(&opts) {
             Ok(Outcome::Done) => return Ok(()),
+            Ok(Outcome::PatchesFailed) => {
+                log::warning("Importing of patches into packaging branch failed! Please import manually (apply and commit to git, remove files from packaging dir and spec) in order to enable automatic patch generation.");
+                return Ok(());
+            }
             Ok(Outcome::Unsupported(why)) => {
                 log::debug(&format!("git-import-srpm fallback: {why}"))
             }
