@@ -11,23 +11,14 @@ struct Setup {
     repos: Vec<String>,
 }
 
+mod common;
+
 fn setup() -> Option<Setup> {
-    let home = std::env::var("HOME").ok()?;
-    let base = Path::new(&home).join("GBS-ROOT-6/local");
-    let conf_dir = base.join("BUILD-ROOTS/scratch.x86_64.0");
-    let dist = "tizen_10_1_emulator".to_string();
-    let mut repos: Vec<String> = std::fs::read_dir(base.join("cache"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join("repodata/repomd.xml").exists())
-        .map(|p| p.display().to_string())
-        .collect();
-    repos.sort();
-    (conf_dir.join(format!("{dist}.conf")).exists() && !repos.is_empty()).then_some(Setup {
-        conf_dir,
-        dist,
-        repos,
+    let p = common::setup_for("x86_64")?;
+    Some(Setup {
+        conf_dir: p.conf.parent()?.to_path_buf(),
+        dist: p.conf.file_stem()?.to_string_lossy().into_owned(),
+        repos: p.repos.iter().map(|r| r.display().to_string()).collect(),
     })
 }
 

@@ -12,18 +12,80 @@ impl Fetcher for NoNet {
     }
 }
 
-pub fn setup() -> Option<(String, PathBuf, Vec<PathBuf>)> {
-    let home = std::env::var("HOME").ok()?;
-    let base = Path::new(&home).join("GBS-ROOT-6");
-    let conf = base.join("local/BUILD-ROOTS/scratch.x86_64.0/tizen_10_1_emulator.conf");
-    let mut repos: Vec<PathBuf> = std::fs::read_dir(base.join("local/cache"))
-        .ok()?
+/// What the parity tests need from a gbs.conf profile.
+pub struct Parity {
+    /// The build root.
+    pub base: PathBuf,
+    /// The dist conf; its file stem is the dist name.
+    pub conf: PathBuf,
+    /// The profile's repositories as cached in the build root.
+    pub repos: Vec<PathBuf>,
+}
+
+/// The build root, dist conf and cached repositories of a gbs.conf profile for `arch`.
+///
+/// Reads `~/.gbs.conf` (or `GBS_PARITY_CONF`) and its default profile (or
+/// `GBS_PARITY_PROFILE`). The build root follows gbs (`TIZEN_BUILD_ROOT`,
+/// then the profile, then `[general] buildroot`); `GBS_PARITY_ROOT` overrides
+/// it. Each repository of the profile must have been fetched into
+/// `<root>/local/cache/<md5 of its URL>` by an earlier build; the dist conf is
+/// the one that build left in the scratch root, else the profile's `buildconf`.
+pub fn setup_for(arch: &str) -> Option<Parity> {
+    use gbs_rs::conf::Config;
+    let home = PathBuf::from(std::env::var("HOME").ok()?);
+    let conf_file =
+        std::env::var_os("GBS_PARITY_CONF").map_or_else(|| home.join(".gbs.conf"), PathBuf::from);
+    let conf = Config::from_files(vec![conf_file]).ok()?;
+    let profile = conf
+        .profile(std::env::var("GBS_PARITY_PROFILE").ok().as_deref())
+        .ok()?;
+    let root_arg = std::env::var("GBS_PARITY_ROOT").ok();
+    let base = PathBuf::from(
+        gbs_rs::cmd::build::base_buildroot(&conf, root_arg.as_deref(), &profile).ok()?,
+    );
+    let mut repos = Vec::new();
+    for r in &profile.repos {
+        let dir = base
+            .join("local/cache")
+            .join(gbs_rs::rpm_store::repo_id(r.url.as_str()));
+        if !dir.join("repodata/repomd.xml").exists() {
+            eprintln!(
+                "parity: {} has no cached repodata in {}",
+                r.name,
+                dir.display()
+            );
+            return None;
+        }
+        repos.push(dir);
+    }
+    // gbs copies the build conf into the scratch root under the dist name, which
+    // depanneur needs; the profile's own buildconf file name is not a dist name
+    let scratch = base.join(format!("local/BUILD-ROOTS/scratch.{arch}.0"));
+    let mut confs: Vec<PathBuf> = std::fs::read_dir(scratch)
+        .into_iter()
+        .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.join("repodata/repomd.xml").exists())
+        .filter(|p| p.extension().is_some_and(|x| x == "conf"))
         .collect();
-    repos.sort();
-    (conf.exists() && !repos.is_empty()).then(|| ("x86_64".to_string(), conf, repos))
+    confs.sort();
+    let dist_conf = match confs.into_iter().next() {
+        Some(c) => c,
+        None => PathBuf::from(gbs_rs::util::expanduser(profile.buildconf.as_deref()?))
+            .canonicalize()
+            .ok()?,
+    };
+    (!repos.is_empty()).then_some(Parity {
+        base,
+        conf: dist_conf,
+        repos,
+    })
+}
+
+/// `setup_for("x86_64")` as (arch, dist conf, repositories).
+pub fn setup() -> Option<(String, PathBuf, Vec<PathBuf>)> {
+    let p = setup_for("x86_64")?;
+    Some(("x86_64".to_string(), p.conf, p.repos))
 }
 
 /// Binary package names of the repositories that have dependencies of their own

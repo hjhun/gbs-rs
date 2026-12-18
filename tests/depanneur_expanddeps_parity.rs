@@ -2,28 +2,35 @@
 //! repository cache and spec files.
 //!
 //! Needs `/usr/lib/build/expanddeps` and a real `.srcfiles.cache` (set
-//! `GBS_PARITY_SRCCACHE`, default: the one of `~/GBS-ROOT-perf1`); the specs come from
-//! `GBS_PARITY_SPEC_LIST` (one path per line) or the spec of the sources there.
+//! `GBS_PARITY_SRCCACHE`, default: the one of the gbs.conf profile's build root,
+//! see `common::setup_for`); the specs come from `GBS_PARITY_SPEC_LIST` (one path
+//! per line) or the exported sources of that build root.
 use gbs_rs::depanneur::buildconf::read_config_dist;
 use gbs_rs::depanneur::expanddeps::{run, Options};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
-}
+mod common;
 
 #[test]
 fn package_list_matches_expanddeps() {
+    let Some(p) = common::setup_for("x86_64") else {
+        eprintln!("skipped: no gbs.conf profile build root with cached repositories");
+        return;
+    };
     let cache_path = std::env::var("GBS_PARITY_SRCCACHE").map_or_else(
-        |_| home().join("GBS-ROOT-perf1/local/BUILD-ROOTS/scratch.x86_64.0/.srcfiles.cache"),
+        |_| {
+            p.base
+                .join("local/BUILD-ROOTS/scratch.x86_64.0/.srcfiles.cache")
+        },
         PathBuf::from,
     );
-    let conf = Path::new("/var/tmp/hjhun-gbs/tizen_10_1_emulator.conf");
-    if !Path::new("/usr/lib/build/expanddeps").exists() || !cache_path.exists() || !conf.exists() {
-        eprintln!("skipped: needs expanddeps, a repository cache and the dist conf");
+    let conf = p.conf.as_path();
+    if !Path::new("/usr/lib/build/expanddeps").exists() || !cache_path.exists() {
+        eprintln!("skipped: needs expanddeps and {}", cache_path.display());
         return;
     }
+    let dist = conf.file_stem().unwrap().to_string_lossy().into_owned();
     let specs: Vec<PathBuf> = match std::env::var("GBS_PARITY_SPEC_LIST") {
         Ok(l) => std::fs::read_to_string(l)
             .unwrap()
@@ -31,16 +38,14 @@ fn package_list_matches_expanddeps() {
             .map(PathBuf::from)
             .filter(|p| p.is_file())
             .collect(),
-        Err(_) => {
-            std::fs::read_dir(home().join("GBS-ROOT-perf1/local/sources/tizen_10_1_emulator"))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "spec"))
-                .collect()
-        }
+        Err(_) => std::fs::read_dir(p.base.join("local/sources").join(&dist))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "spec"))
+            .collect(),
     };
     assert!(!specs.is_empty(), "no spec files found");
     let cache = std::fs::read_to_string(&cache_path).unwrap();

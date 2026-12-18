@@ -37,42 +37,22 @@ struct Setup {
     repos: Vec<PathBuf>,
 }
 
+mod common;
+
+/// The gbs.conf profile's build root, for each architecture it was built for.
 fn setups() -> Vec<Setup> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut v = Vec::new();
-    for (root, arch, conf) in [
-        (
-            "GBS-ROOT-6",
-            "x86_64",
-            "local/BUILD-ROOTS/scratch.x86_64.0/tizen_10_1_emulator.conf",
-        ),
-        (
-            "GBS-ROOT-6",
-            "armv7l",
-            "local/BUILD-ROOTS/scratch.armv7l.0/tizen_7_0.conf",
-        ),
-    ] {
-        let base = Path::new(&home).join(root);
-        let cache = base.join("local/cache");
-        let mut repos: Vec<PathBuf> = std::fs::read_dir(&cache)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.join("repodata/repomd.xml").exists())
-                    .collect()
-            })
-            .unwrap_or_default();
-        repos.sort();
-        if base.join(conf).exists() && !repos.is_empty() {
-            v.push(Setup {
-                name: format!("{root}/{arch}"),
+    ["x86_64", "armv7l"]
+        .into_iter()
+        .filter_map(|arch| {
+            let p = common::setup_for(arch)?;
+            Some(Setup {
+                name: format!("{}/{arch}", p.base.display()),
                 arch: arch.into(),
-                conf: base.join(conf),
-                repos,
-            });
-        }
-    }
-    v
+                conf: p.conf,
+                repos: p.repos,
+            })
+        })
+        .collect()
 }
 
 fn spec_list() -> Vec<PathBuf> {
