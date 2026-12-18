@@ -575,22 +575,174 @@ fn build_one(conf: &Config, a: &BuildArgs, env: &BuildEnv, t: &Target) -> Result
     code
 }
 
+/// Builds the worktree targets in child processes, `jobs` at a time.
+///
+/// Each child runs this command again for one target (it sets cwd, build root
+/// and local configuration, which are per process) and writes its output to
+/// `<build root>/gbs-rs-build.log`. Without `--keepgoing` no new target
+/// starts after one failed.
+fn build_targets_in_parallel(targets: &[Target], jobs: usize, keepgoing: bool) -> Result<()> {
+    use std::io::IsTerminal;
+    let exe = std::env::current_exe()?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // ask for the sudo password once, not in several children at the same time
+    if std::io::stdin().is_terminal() {
+        let _ = proc::run(&proc::argv(&["sudo", "-v"]), None);
+    }
+    log::info(&format!(
+        "building {} targets, {} at a time",
+        targets.len(),
+        jobs.min(targets.len())
+    ));
+    let guard = signal_hook::flag::register(
+        signal_hook::consts::SIGINT,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    let results = worktree::run_pool(targets.len(), jobs, keepgoing, |i| {
+        let t = &targets[i];
+        let log_path = abspath(&t.buildroot).join("gbs-rs-build.log");
+        let started = std::time::Instant::now();
+        log::info(&format!(
+            "[{}] {}: started, log: {}",
+            i + 1,
+            t.label,
+            log_path.display()
+        ));
+        let status = (|| -> std::io::Result<i32> {
+            if let Some(dir) = log_path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let out = std::fs::File::create(&log_path)?;
+            let err = out.try_clone()?;
+            let st = std::process::Command::new(&exe)
+                .args(&args)
+                .env(worktree::CHILD_TARGET_ENV, i.to_string())
+                .stdin(std::process::Stdio::null())
+                .stdout(out)
+                .stderr(err)
+                .status()?;
+            Ok(st.code().unwrap_or(128))
+        })()
+        .unwrap_or_else(|e| {
+            log::error(&format!("{}: {e}", t.label));
+            1
+        });
+        let took = crate::depanneur::timing::fmt_duration(started.elapsed());
+        if status == 0 {
+            log::info(&format!(
+                "[{}] Build succeeded for {} ({took})",
+                i + 1,
+                t.label
+            ));
+        } else {
+            log::error(&format!(
+                "[{}] Build failed for {} ({took}), see {}",
+                i + 1,
+                t.label,
+                log_path.display()
+            ));
+        }
+        status
+    });
+    if let Ok(id) = guard {
+        signal_hook::low_level::unregister(id);
+    }
+    for (t, r) in targets.iter().zip(&results) {
+        if r.is_none() {
+            log::info(&format!("not started: {}", t.label));
+        }
+    }
+    if results.iter().any(|r| *r != Some(0)) {
+        return gbs("some packages failed to be built");
+    }
+    log::info("All builds done");
+    Ok(())
+}
+
 /// Runs the build in process unless `GBS_DEPANNEUR=external` forces the Perl
 /// tool or an argument is one the port does not handle; `None` means run Perl.
 fn native_build(argv: &[String], root: &Path) -> Option<i32> {
-    use crate::depanneur::argv::parse;
-    use crate::depanneur::build::{run, Outcome};
-    use crate::depanneur::repomd::CurlFetcher;
-    use crate::depanneur::results::SystemSudo;
     if std::env::var("GBS_DEPANNEUR").as_deref() == Ok("external") {
         return None;
     }
     // a personality wrapper (linux32 ...) comes before the program name
     let start = argv.iter().position(|w| w.ends_with("depanneur"))?;
     if start != 0 {
-        log::info("using depanneur: build needs a personality wrapper");
-        return None;
+        let exe = std::env::current_exe().ok()?;
+        return native_build_wrapped(&argv[..start], &argv[start..], root, &exe);
     }
+    native_build_here(argv, root)
+}
+
+/// Hidden first argument that runs the in-process depanneur in a child.
+pub const NATIVE_CHILD: &str = "__native-depanneur";
+
+/// Runs the in-process depanneur under a personality wrapper: the wrapper
+/// starts this program again, so the whole build (`uname -m` included) sees
+/// the personality, as depanneur does when gbs starts it through the wrapper.
+/// The child creates `marker` when the input needs the Perl tool.
+///
+/// `None` means run the Perl tool (with the wrapper) instead.
+#[must_use]
+pub fn native_build_wrapped(
+    wrapper: &[String],
+    argv: &[String],
+    root: &Path,
+    exe: &Path,
+) -> Option<i32> {
+    let dir = tempfile::tempdir().ok()?;
+    let marker = dir.path().join("use-depanneur");
+    let level = if crate::log::is_debug() {
+        "debug"
+    } else if crate::log::is_verbose() {
+        "verbose"
+    } else {
+        "-"
+    };
+    let mut cmd: Vec<String> = wrapper.to_vec();
+    cmd.extend([
+        exe.display().to_string(),
+        NATIVE_CHILD.into(),
+        marker.display().to_string(),
+        root.display().to_string(),
+        level.into(),
+    ]);
+    cmd.extend(argv.iter().cloned());
+    let code = match proc::run(&cmd, None) {
+        Ok(c) => c,
+        Err(e) => {
+            log::info(&format!("using depanneur: {e}"));
+            return None;
+        }
+    };
+    (!marker.exists()).then_some(code)
+}
+
+/// The child side of [`native_build_wrapped`]: `marker root level argv...`.
+#[must_use]
+pub fn native_child(args: &[String]) -> i32 {
+    let [marker, root, level, argv @ ..] = args else {
+        log::error("usage: __native-depanneur MARKER ROOT LEVEL DEPANNEUR-ARGV...");
+        return 2;
+    };
+    log::setup(level == "verbose", level == "debug");
+    match native_build_here(argv, Path::new(root)) {
+        Some(code) => code,
+        None => match std::fs::write(marker, "") {
+            Ok(()) => 0,
+            Err(e) => {
+                log::error(&format!("{marker}: {e}"));
+                1
+            }
+        },
+    }
+}
+
+fn native_build_here(argv: &[String], root: &Path) -> Option<i32> {
+    use crate::depanneur::argv::parse;
+    use crate::depanneur::build::{run, Outcome};
+    use crate::depanneur::repomd::CurlFetcher;
+    use crate::depanneur::results::SystemSudo;
     let run_cfg = match parse(&argv[1..], root) {
         Ok(r) => r,
         Err(why) => {
@@ -692,6 +844,19 @@ pub fn main(
         }
         return Ok(());
     }
+    if let Some(i) = worktree::child_target() {
+        // one target of a parallel worktree build (see build_targets_in_parallel)
+        let t = targets
+            .get(i)
+            .ok_or_else(|| Error::Gbs(format!("no worktree build target {i}")))?;
+        if !t.is_main {
+            conf.read_local(&t.workdir)?;
+        }
+        if build_one(conf, &a, &env, t)? != 0 {
+            return gbs(format!("some packages failed to be built in {}", t.label));
+        }
+        return Ok(());
+    }
     log::info(&format!("build targets ({}):", targets.len()));
     for (i, t) in targets.iter().enumerate() {
         log::info(&format!(
@@ -701,6 +866,11 @@ pub fn main(
             t.workdir.display(),
             t.buildroot
         ));
+    }
+    let keepgoing = !a.keepgoing.as_deref().unwrap_or("").is_empty();
+    let jobs = worktree::jobs();
+    if jobs > 1 && targets.len() > 1 && !a.full_build && !a.deps_build {
+        return build_targets_in_parallel(&targets, jobs, keepgoing);
     }
     let mut ok = true;
     for t in &targets {

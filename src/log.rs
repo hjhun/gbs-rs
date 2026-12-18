@@ -12,6 +12,11 @@ pub fn setup(verbose: bool, debug: bool) {
     DEBUG_NAMES.store(debug, Ordering::Relaxed);
 }
 
+/// Whether `-d` (logger names) is on.
+pub fn is_debug() -> bool {
+    DEBUG_NAMES.load(Ordering::Relaxed)
+}
+
 /// Whether debug messages are printed.
 pub fn is_verbose() -> bool {
     VERBOSE.load(Ordering::Relaxed)

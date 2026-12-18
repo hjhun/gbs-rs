@@ -423,6 +423,7 @@ pub fn main() -> Result<()> {
     if let Some(path) = &explicit {
         conf.add(path)?;
     }
+    crate::http::apply_ssl_verify(conf.get("general", "ssl_verify").ok().as_deref());
     match command {
         Command::Speccheck(_) => Err(Error::Gbs("unreachable".into())),
         Command::Import(a) => cmd::import::main(&conf, a, debug),

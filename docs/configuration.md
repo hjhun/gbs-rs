@@ -25,6 +25,7 @@ The format is INI. A commented example is in
 | `fallback_to_native` | empty | retry export as a native package on failure |
 | `editor` | empty | editor for interactive commands |
 | **`rpm_cache`** | `~/GBS-RPM` | **gbs-rs only.** Shared RPM store; empty disables it. See [rpm-store.md](rpm-store.md) |
+| **`ssl_verify`** | (off) | **gbs-rs only.** `yes` verifies TLS certificates of repository and package downloads; off matches gbs (`curl --insecure`) |
 
 ## Profiles and repositories
 

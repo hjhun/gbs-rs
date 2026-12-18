@@ -111,6 +111,8 @@ struct Case {
     /// Run once more on the same build root.
     again: bool,
     tweak: fn(&mut BuildRun),
+    /// `--dryrun`: only the exit status is compared, and the port must not use sudo.
+    dryrun: bool,
 }
 
 const CASES: &[Case] = &[
@@ -122,6 +124,7 @@ const CASES: &[Case] = &[
         fail: "pkg2",
         again: false,
         tweak: |_| {},
+        dryrun: false,
     },
     Case {
         name: "fail fast",
@@ -131,6 +134,7 @@ const CASES: &[Case] = &[
         fail: "pkg1",
         again: false,
         tweak: |r| r.fail_fast = true,
+        dryrun: false,
     },
     Case {
         name: "second run skips built packages",
@@ -140,6 +144,7 @@ const CASES: &[Case] = &[
         fail: "-none-",
         again: true,
         tweak: |_| {},
+        dryrun: false,
     },
     Case {
         name: "second run with overwrite",
@@ -149,6 +154,17 @@ const CASES: &[Case] = &[
         fail: "-none-",
         again: true,
         tweak: |r| r.overwrite = true,
+        dryrun: false,
+    },
+    Case {
+        name: "dry run",
+        seed: 3,
+        n: 5,
+        flags: &["--dryrun"],
+        fail: "-none-",
+        again: false,
+        tweak: |r| r.dryrun = true,
+        dryrun: true,
     },
 ];
 
@@ -271,6 +287,7 @@ fn build_matches_depanneur() {
                 },
                 path: trees.display().to_string(),
                 template_file: PathBuf::from("/usr/share/depanneur/build-report.tmpl"),
+                depanneur_order: true,
                 ..BuildRun::default()
             };
             (case.tweak)(&mut r);
@@ -285,6 +302,14 @@ fn build_matches_depanneur() {
             statuses.1.push(Some(s));
         }
         assert_eq!(statuses.1, statuses.0, "{}: exit status", case.name);
+        if case.dryrun {
+            assert!(
+                sudo_lines(&rlog, &rb, &trees).is_empty(),
+                "{}: the port used sudo",
+                case.name
+            );
+            continue;
+        }
 
         assert_eq!(
             sudo_lines(&rlog, &rb, &trees),

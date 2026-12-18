@@ -74,6 +74,10 @@ packages separately.
 | `GBS_DEPANNEUR` | `external` forces the Perl `depanneur` for `gbs depends` and `gbs build` (both run in process by default and fall back to Perl for unsupported options) |
 | `GBS_INIT_SKIP` | `0` always runs the build-root initialization of `gbs build` |
 | `GBS_RPMLIST` | `0` leaves dependency expansion to `init_buildsystem` |
+| `GBS_PREFETCH_JOBS` | parallel downloads of the packages a build root needs (default 8); each file is checked with `rpm -K` and `--rpmlist` names the cached files, so `init_buildsystem` downloads nothing. `0`, or a failed download, leaves the whole package list to `init_buildsystem` |
+| `GBS_SCHEDULE` | `depanneur` starts ready packages in depanneur's order; by default the package that the longest chain of other builds waits on starts first |
+| `GBS_WORKTREE_JOBS` | `--worktree` targets built at the same time (default 1); each target logs to `<build root>/gbs-rs-build.log` |
+| `GBS_SSL_VERIFY` | `1` verifies TLS certificates of downloads (same as `[general] ssl_verify = yes`) |
 | `GBS_MANIFEST_URL` | manifest repository for `--full-build` / `--deps-build` |
 | `VIRTUAL_ENV` | prefix containing `usr/bin/depanneur` |
 | `HOME` | must be absolute; `~` in config paths expands to it |

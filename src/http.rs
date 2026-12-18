@@ -34,19 +34,36 @@ pub fn curl(args: &[&str], userpwd: Option<&str>) -> Result<Output> {
     Ok(child.wait_with_output()?)
 }
 
-enum Attempt {
-    Done(bool),
-    Retry(String),
+/// Whether downloads verify TLS certificates: `GBS_SSL_VERIFY` is `1`/`yes`/
+/// `true`/`on`. `[general] ssl_verify` in gbs.conf sets it (see [`apply_ssl_verify`]).
+#[must_use]
+pub fn verify_tls() -> bool {
+    std::env::var("GBS_SSL_VERIFY").is_ok_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "yes" | "true" | "on"
+        )
+    })
 }
 
-fn once(url: &SafeUrl, dest: &Path, no_cache: bool) -> Result<Attempt> {
-    let out_path = dest.to_string_lossy();
-    let mut args = vec![
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-        "--insecure",
+/// Turns certificate checks on for this process and the tools it starts
+/// when `[general] ssl_verify` is true; an explicit `GBS_SSL_VERIFY` wins.
+pub fn apply_ssl_verify(conf_value: Option<&str>) {
+    if std::env::var_os("GBS_SSL_VERIFY").is_some() {
+        return;
+    }
+    if conf_value.is_some_and(crate::conf::is_true) {
+        std::env::set_var("GBS_SSL_VERIFY", "1");
+    }
+}
+
+/// The curl options of a package or metadata download.
+fn grab_args<'a>(out_path: &'a str, url: &'a str, no_cache: bool, verify: bool) -> Vec<&'a str> {
+    let mut args = vec!["--silent", "--show-error", "--fail", "--location"];
+    if !verify {
+        args.push("--insecure");
+    }
+    args.extend([
         "--connect-timeout",
         "30",
         "--speed-limit",
@@ -58,12 +75,23 @@ fn once(url: &SafeUrl, dest: &Path, no_cache: bool) -> Result<Attempt> {
         "--write-out",
         "%{http_code}",
         "--output",
-        &out_path,
-    ];
+        out_path,
+    ]);
     if no_cache {
         args.extend(["-H", "Pragma: no-cache", "-H", "Cache-Control: no-cache"]);
     }
-    args.extend(["--url", url.as_str()]);
+    args.extend(["--url", url]);
+    args
+}
+
+enum Attempt {
+    Done(bool),
+    Retry(String),
+}
+
+fn once(url: &SafeUrl, dest: &Path, no_cache: bool) -> Result<Attempt> {
+    let out_path = dest.to_string_lossy();
+    let args = grab_args(&out_path, url.as_str(), no_cache, verify_tls());
     let creds = url.user.as_ref().map(|u| match &url.passwd {
         Some(p) => format!("{u}:{p}"),
         None => format!("{u}:"),
@@ -88,7 +116,7 @@ fn once(url: &SafeUrl, dest: &Path, no_cache: bool) -> Result<Attempt> {
 /// Downloads `url` to `dest`. Returns `false` if the server says it does not exist.
 ///
 /// Transient failures are retried up to three times. TLS certificates are not
-/// verified, matching the legacy tool.
+/// verified, matching the legacy tool, unless [`verify_tls`] says so.
 ///
 /// # Errors
 /// Fails after the last retry, or if curl cannot run.
@@ -138,5 +166,19 @@ pub fn get_text(url: &str) -> Result<Option<String>> {
         "404" => Ok(None),
         c if c.starts_with('2') => Ok(Some(body.to_string())),
         c => Err(Error::Url(format!("HTTP {c} from {url}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grab_args;
+
+    #[test]
+    fn certificates_are_checked_only_when_asked() {
+        assert!(grab_args("/o", "https://h/x", false, false).contains(&"--insecure"));
+        let a = grab_args("/o", "https://h/x", true, true);
+        assert!(!a.contains(&"--insecure"));
+        assert!(a.ends_with(&["--url", "https://h/x"]));
+        assert!(a.contains(&"Cache-Control: no-cache"));
     }
 }

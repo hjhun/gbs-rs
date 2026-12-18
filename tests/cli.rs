@@ -117,6 +117,11 @@ impl Env {
                     format!("file://{}", self.dir.path().join("manifest").display())
                 }),
             )
+            .env(
+                "GBS_WORKTREE_JOBS",
+                fs::read_to_string(self.dir.path().join("worktree_jobs"))
+                    .unwrap_or_else(|_| "1".into()),
+            )
             .env("EDITOR", "true")
             .env(
                 "PATH",
@@ -1721,6 +1726,43 @@ fn build_reads_builddata_repositories() {
 }
 
 #[test]
+fn ssl_verify_in_gbs_conf_turns_certificate_checks_on() {
+    let e = Env::new();
+    e.fake("curl", FAKE_CURL_BUILDDATA);
+    let r = e.repo();
+    let curl_lines = |e: &Env| -> Vec<String> {
+        e.recorded()
+            .lines()
+            .filter(|l| l.starts_with("curl ") && l.contains("[--output]"))
+            .map(str::to_string)
+            .collect()
+    };
+    conf_with_repo(&e, "http://h.example/b");
+    let o = e.run(&r, &["build", "-A", "armv7l", "--spec-check", "off"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let lines = curl_lines(&e);
+    assert!(
+        !lines.is_empty() && lines.iter().all(|l| l.contains("[--insecure]")),
+        "{lines:?}"
+    );
+
+    let _ = fs::remove_file(e.rec());
+    let conf = fs::read_to_string(e.home().join(".gbs.conf")).unwrap();
+    fs::write(
+        e.home().join(".gbs.conf"),
+        conf.replacen("[general]\n", "[general]\nssl_verify = yes\n", 1),
+    )
+    .unwrap();
+    let o = e.run(&r, &["build", "-A", "armv7l", "--spec-check", "off"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let lines = curl_lines(&e);
+    assert!(
+        !lines.is_empty() && lines.iter().all(|l| !l.contains("[--insecure]")),
+        "{lines:?}"
+    );
+}
+
+#[test]
 fn build_rejects_new_style_repository() {
     let e = Env::new();
     conf_with_repo(&e, "http://h.example/n");
@@ -1732,6 +1774,67 @@ fn build_rejects_new_style_repository() {
     let o = e.run(&r, &["build", "-A", "armv7l", "--spec-check", "off"]);
     assert!(!o.status.success());
     assert!(text(&o).contains("new designed repo"), "{}", text(&o));
+}
+
+#[test]
+fn worktree_targets_build_in_parallel_with_gbs_worktree_jobs() {
+    let e = Env::new();
+    fs::write(e.dir.path().join("worktree_jobs"), "2").unwrap();
+    // each build waits until the other one has started too (or 5 s pass)
+    let flag = e.dir.path().join("started");
+    e.fake(
+        "depanneur",
+        &format!(
+            "echo x >> {f}\ni=0\nwhile [ $(wc -l < {f}) -lt 2 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done\n[ $(wc -l < {f}) -ge 2 ]",
+            f = flag.display()
+        ),
+    );
+    let r = e.repo();
+    let mut dirs = Vec::new();
+    for (n, b) in [("p1", "pb1"), ("p2", "pb2")] {
+        let p = e.dir.path().join(n);
+        assert!(git(
+            &e,
+            &r,
+            &["worktree", "add", "-q", "-b", b, p.to_str().unwrap()]
+        )
+        .status
+        .success());
+        dirs.push(p.display().to_string());
+    }
+    let o = plain_build(&e, &r, &["--worktree", &dirs.join(",")]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("2 at a time"), "{}", text(&o));
+    assert_eq!(
+        e.recorded().matches("depanneur").count(),
+        2,
+        "{}",
+        e.recorded()
+    );
+    // each target logs into its own build root
+    assert!(text(&o).contains("gbs-rs-build.log"), "{}", text(&o));
+
+    // without --keepgoing a failure stops targets that have not started
+    let _ = fs::remove_file(e.rec());
+    fs::write(e.dir.path().join("worktree_jobs"), "2").unwrap();
+    e.fake("depanneur", "exit 1");
+    let three = format!("{},{}", dirs.join(","), {
+        let p = e.dir.path().join("p3");
+        assert!(git(
+            &e,
+            &r,
+            &["worktree", "add", "-q", "-b", "pb3", p.to_str().unwrap()]
+        )
+        .status
+        .success());
+        p.display().to_string()
+    });
+    let o = plain_build(&e, &r, &["--worktree", &three]);
+    assert!(!o.status.success());
+    assert!(text(&o).contains("Build failed for"), "{}", text(&o));
+    let o = plain_build(&e, &r, &["--worktree", &three, "--keepgoing", "yes"]);
+    assert!(!o.status.success());
+    assert!(!text(&o).contains("not started"), "{}", text(&o));
 }
 
 #[test]

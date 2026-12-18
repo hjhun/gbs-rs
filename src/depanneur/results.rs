@@ -59,6 +59,8 @@ pub struct Shared {
     /// Package to the log of its failed build (empty when there is none).
     pub errors: BTreeMap<String, String>,
     pub packages_built: bool,
+    /// Per package wall-clock times, in the order the builds ended.
+    pub timings: Vec<super::timing::PackageTiming>,
 }
 
 fn localrepo_arch(o: &BuildOptions) -> PathBuf {

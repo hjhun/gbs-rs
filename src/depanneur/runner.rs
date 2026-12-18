@@ -9,6 +9,7 @@ use super::mounts::{
 };
 use super::results::{finish_package, Shared, Sudo};
 use super::rpmlist;
+use super::timing::{InitMode, PackageTiming};
 use crate::log;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,15 +38,22 @@ pub fn build_package(env: &Env, job: &Job, thread: usize) -> i32 {
     if env.term.load(Ordering::SeqCst) {
         return -1;
     }
+    let started = std::time::Instant::now();
     let mut inv = {
         let mut cleaned = env.cleaned.lock().expect("cleaned list");
         build_invocation(o, job, thread, &mut cleaned)
     };
     let init = initskip::plan(o, job, &inv, thread);
     init.apply(&mut inv);
+    let mut init_mode = if init.skip {
+        InitMode::Skipped
+    } else {
+        InitMode::Original
+    };
     if !init.skip {
         if let Some(list) = rpmlist::prepare(o, &inv, thread) {
             rpmlist::apply(&mut inv, &list);
+            init_mode = InitMode::NativeList;
         }
     }
     let position = if job.count > 0 {
@@ -76,7 +84,10 @@ pub fn build_package(env: &Env, job: &Job, thread: usize) -> i32 {
     if inv.not_ex {
         mount_not_export(o, job, &inv.scratch, env.sudo);
     }
+    let setup = started.elapsed();
+    let build_started = std::time::Instant::now();
     let ret = run(&inv.main);
+    let build = build_started.elapsed();
     init.record(&inv);
     if o.incremental {
         unmount_source(
@@ -96,7 +107,17 @@ pub fn build_package(env: &Env, job: &Job, thread: usize) -> i32 {
             env.prompt,
         );
     }
-    finish_package(o, job, &inv, ret, env.sudo, env.shared)
+    let status = finish_package(o, job, &inv, ret, env.sudo, env.shared);
+    if let Ok(mut s) = env.shared.lock() {
+        s.timings.push(PackageTiming {
+            name: job.name.clone(),
+            status,
+            init: init_mode,
+            setup,
+            build,
+        });
+    }
+    status
 }
 
 /// `worker_thread` without the shared bookkeeping (see

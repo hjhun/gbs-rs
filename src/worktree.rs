@@ -124,3 +124,87 @@ mod tests {
         assert!(buildroot("/x", "").is_err());
     }
 }
+
+/// Environment variable that makes a `gbs-rs build --worktree` child build
+/// only the target with this index.
+pub const CHILD_TARGET_ENV: &str = "GBS_RS_WORKTREE_TARGET";
+
+/// The target a child of a parallel worktree build is responsible for.
+#[must_use]
+pub fn child_target() -> Option<usize> {
+    std::env::var(CHILD_TARGET_ENV).ok()?.parse().ok()
+}
+
+/// `GBS_WORKTREE_JOBS`: worktree targets built at the same time (default 1).
+#[must_use]
+pub fn jobs() -> usize {
+    std::env::var("GBS_WORKTREE_JOBS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(1)
+}
+
+/// Runs `run(0..n)` on up to `jobs` threads, in index order. Unless
+/// `keepgoing`, nothing new starts once a run returned non-zero; those are `None`.
+pub fn run_pool(
+    n: usize,
+    jobs: usize,
+    keepgoing: bool,
+    run: impl Fn(usize) -> i32 + Sync,
+) -> Vec<Option<i32>> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let out: Mutex<Vec<Option<i32>>> = Mutex::new(vec![None; n]);
+    std::thread::scope(|s| {
+        for _ in 0..jobs.clamp(1, n.max(1)) {
+            s.spawn(|| loop {
+                if !keepgoing && failed.load(Ordering::SeqCst) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= n {
+                    break;
+                }
+                let st = run(i);
+                if st != 0 {
+                    failed.store(true, Ordering::SeqCst);
+                }
+                if let Ok(mut o) = out.lock() {
+                    o[i] = Some(st);
+                }
+            });
+        }
+    });
+    out.into_inner().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::run_pool;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn targets_run_concurrently_up_to_the_job_count() {
+        let (active, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let r = run_pool(5, 2, false, |_| {
+            let n = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(n, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(40));
+            active.fetch_sub(1, Ordering::SeqCst);
+            0
+        });
+        assert_eq!(r, vec![Some(0); 5]);
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failure_stops_new_targets_unless_keepgoing() {
+        let r = run_pool(4, 1, false, |i| i32::from(i == 1));
+        assert_eq!(r, [Some(0), Some(1), None, None]);
+        let r = run_pool(4, 1, true, |i| i32::from(i == 1));
+        assert_eq!(r, [Some(0), Some(1), Some(0), Some(0)]);
+    }
+}

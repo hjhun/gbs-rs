@@ -15,7 +15,8 @@ use super::report::{build_report, createrepo, update_repo, ReportInput};
 use super::results::{scan_local_repo, Shared, Sudo};
 use super::rpmspec::{parse, Source, SpecConfig};
 use super::runner::{install_interrupt_handlers, worker, Env, SudoKeepalive, SUDO_PERIOD};
-use super::schedule::{execute, Graph, Scheduler};
+use super::schedule::{by_critical_path, execute, Graph, Poll, Scheduler};
+use super::timing::{summary, Phases};
 use crate::log;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -43,6 +44,8 @@ pub struct BuildRun {
     pub preordered_list: String,
     pub profiling: String,
     pub template_file: PathBuf,
+    /// Start ready packages in depanneur's order instead of the critical path first.
+    pub depanneur_order: bool,
 }
 
 /// Result of `run`.
@@ -236,9 +239,14 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
     if !r.preordered_list.is_empty() || !r.profiling.is_empty() {
         return Ok(Outcome::External("preordered list or profiling".into()));
     }
-    if r.dryrun {
-        return Ok(Outcome::External("dry run".into()));
+    // depanneur's single-package paths ignore --dryrun and build
+    if r.dryrun && (r.build.noinit || r.build.incremental) {
+        return Ok(Outcome::External(
+            "dry run with --noinit or --incremental".into(),
+        ));
     }
+    let run_started = std::time::Instant::now();
+    let mut phases = Phases::default();
     let mut b = r.build.clone();
     if b.incremental && b.style != "git" {
         return Err("incremental build only support git style packages".into());
@@ -351,6 +359,7 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
     po.not_export_source = b.not_export_source;
     po.kvm = kvm;
     po.packaging_dir = b.packaging_dir.clone();
+    phases.start("prepare sources");
     let prepared = prepare(&po, &spec_cfg, &package_path)?;
     if r.export_only {
         log::info("export done");
@@ -375,6 +384,7 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
         createrepo(&o)?;
     }
 
+    phases.start("repository metadata");
     log::info("retrieving repo metadata...");
     let mut local_cache = String::new();
     if rpm_repo.is_dir() {
@@ -400,6 +410,7 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
     };
     write_cache(&local_cache);
 
+    phases.start("dependency resolution");
     log::info("parsing package data...");
     let (packs, sub_to_main) = parse_packs(&spec_cfg, &archs, &po.exclude, &prepared.packs);
     let mut to_build = packs.clone();
@@ -552,6 +563,34 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
         createrepo(&o)?;
     }
 
+    let order = if r.depanneur_order {
+        order
+    } else {
+        by_critical_path(&order, &graph)
+    };
+    let mut sched = Scheduler::new(order, graph, to_build.len(), skipped.clone(), o.max_threads);
+    sched.stop_on_failure = r.fail_fast || r.keepgoing_off;
+    sched.tmp_expansion_errors = tmp_errors.keys().cloned().collect();
+    if r.dryrun {
+        // depanneur stops with status 1 once a package is ready to build;
+        // it is checked before sudo here, so a dry run needs no password
+        let mut probe = sched.clone();
+        if matches!(probe.poll(&mut BTreeSet::new), Poll::Start(_)) {
+            let todo: Vec<&str> = sched
+                .build_order
+                .iter()
+                .filter(|n| !skipped.contains(*n))
+                .map(String::as_str)
+                .collect();
+            log::info(&format!(
+                "dry run: {} packages to build, in start order: {}",
+                todo.len(),
+                todo.join(" ")
+            ));
+            return Ok(Outcome::Status(1));
+        }
+    }
+
     let term = Arc::new(AtomicBool::new(false));
     let _ = install_interrupt_handlers(&term);
     let failed = Arc::new(AtomicBool::new(false));
@@ -625,10 +664,13 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
     let messages = Mutex::new(tmp_errors.clone());
     let final_status;
     if o.noinit || o.incremental {
+        phases.start("builds");
         let ret = to_build.keys().next().map_or(0, |n| run_one(n, 0));
         final_status = ret;
         let built = shared.lock().expect("shared").packages_built;
         update_repo(&o, built)?;
+        phases.end();
+        print_timing(&phases, &shared, run_started);
         report(
             &o,
             r,
@@ -643,9 +685,6 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
         return Ok(Outcome::Status(final_status));
     }
 
-    let mut sched = Scheduler::new(order, graph, to_build.len(), skipped.clone(), o.max_threads);
-    sched.stop_on_failure = r.fail_fast || r.keepgoing_off;
-    sched.tmp_expansion_errors = tmp_errors.keys().cloned().collect();
     let mut refresh = || -> BTreeSet<String> {
         let local = createdirdeps(&rpm_repo.display().to_string()).map(|t| t + "D:\n");
         let Ok(local) = local else {
@@ -664,10 +703,13 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
         names
     };
     let runner: Arc<super::schedule::Runner> = Arc::new(run_one);
+    phases.start("builds");
     let _ = execute(&mut sched, runner, &mut refresh, &term);
 
     let built = shared.lock().expect("shared").packages_built;
     update_repo(&o, built)?;
+    phases.end();
+    print_timing(&phases, &shared, run_started);
     let status = report(
         &o,
         r,
@@ -683,6 +725,13 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
 }
 
 type Repo2 = super::depsolve::Repo;
+
+fn print_timing(phases: &Phases, shared: &Mutex<Shared>, started: std::time::Instant) {
+    let packs = shared.lock().map(|s| s.timings.clone()).unwrap_or_default();
+    for line in summary(phases.list(), &packs, started.elapsed()) {
+        log::info(&line);
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn report(

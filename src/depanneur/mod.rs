@@ -12,6 +12,7 @@ pub mod expanddeps;
 pub mod graph;
 pub mod initskip;
 pub mod mounts;
+pub mod prefetch;
 pub mod prepare;
 pub mod repocache;
 pub mod repomd;
@@ -23,6 +24,7 @@ pub mod rpmspec;
 pub mod rpmver;
 pub mod runner;
 pub mod schedule;
+pub mod timing;
 pub mod xml;
 
 /// Architectures a build for `arch` may use, most specific first

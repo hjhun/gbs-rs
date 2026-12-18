@@ -98,7 +98,7 @@ fn prepare_with(
     o: &BuildOptions,
     inv: &BuildInvocation,
     thread: usize,
-    fetcher: &dyn Fetcher,
+    fetcher: &(dyn Fetcher + Sync),
 ) -> Option<PathBuf> {
     if !eligible(o, inv) {
         return None;
@@ -136,24 +136,23 @@ fn prepare_with(
         },
     )
     .ok()?;
+    // `build` drops the repositories with --rpmlist, so every remote package
+    // must already be in the cache and named by its path (see prefetch::localize)
+    if super::prefetch::jobs() == 0 {
+        return None;
+    }
+    let st = super::prefetch::run(&list, &repos, &cache_dir, fetcher);
+    if st.failed > 0 {
+        crate::log::info(
+            "not all build requirements could be downloaded, init_buildsystem resolves them",
+        );
+        return None;
+    }
+    let list = super::prefetch::localize(&list, &repos, &cache_dir)?;
     let dir = cache_dir.join(".gbs-rs-init");
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(format!("rpmlist.{}.{thread}", o.arch));
-    // init_buildsystem only counts the lines of "<list>.download" for its progress
-    let remote: String = list
-        .lines()
-        .filter(|l| {
-            l.split_once(' ')
-                .is_some_and(|(_, s)| s.starts_with("http"))
-        })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    std::fs::write(
-        dir.join(format!("rpmlist.{}.{thread}.download", o.arch)),
-        remote,
-    )
-    .ok()?;
-    std::fs::write(&path, list).ok()?;
+    std::fs::write(&path, &list).ok()?;
     Some(path)
 }
 

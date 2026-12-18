@@ -30,6 +30,11 @@ pub mod worktree;
 
 /// Parses the process arguments, runs the subcommand and maps errors to an exit code.
 pub fn run() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(cmd::build::NATIVE_CHILD) {
+        let code = cmd::build::native_child(&args[2..]);
+        return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     match cli::main() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

@@ -121,6 +121,40 @@ impl Graph {
     }
 }
 
+/// Puts packages that hold up the longest chain of other builds first:
+/// by the length of that chain, then by how many packages wait on them, then
+/// in `order`. `order` must be a `top_order` result. The scheduler starts
+/// ready packages in this order, so with fewer workers than ready packages the
+/// critical path starts first instead of whatever sorts first by name.
+#[must_use]
+pub fn by_critical_path(order: &[String], g: &Graph) -> Vec<String> {
+    let mut height: HashMap<&str, usize> = HashMap::new();
+    let mut waiting: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for p in order.iter().rev() {
+        let mut h = 1;
+        let mut w: BTreeSet<&str> = BTreeSet::new();
+        for r in g.rddeps.get(p).into_iter().flatten() {
+            h = h.max(1 + height.get(r.as_str()).copied().unwrap_or(0));
+            w.insert(r.as_str());
+            if let Some(more) = waiting.get(r.as_str()) {
+                w.extend(more.iter().copied());
+            }
+        }
+        height.insert(p.as_str(), h);
+        waiting.insert(p.as_str(), w);
+    }
+    let mut out: Vec<(usize, &String)> = order.iter().enumerate().collect();
+    out.sort_by_key(|(i, p)| {
+        let p = p.as_str();
+        (
+            std::cmp::Reverse(height.get(p).copied().unwrap_or(0)),
+            std::cmp::Reverse(waiting.get(p).map_or(0, BTreeSet::len)),
+            *i,
+        )
+    });
+    out.into_iter().map(|(_, p)| p.clone()).collect()
+}
+
 /// What the main loop wants the executor to do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Poll {
@@ -388,6 +422,46 @@ mod tests {
         assert_eq!(out.started.len(), 5);
         assert!(peak.load(Ordering::SeqCst) >= 2, "nothing ran in parallel");
         assert!(peak.load(Ordering::SeqCst) <= 3, "more builds than workers");
+    }
+
+    #[test]
+    fn the_longest_chain_starts_first_when_workers_are_short() {
+        // a is a leaf; b -> c -> d is a chain that a single worker should start first
+        let g = graph(&[("a", &[]), ("b", &[]), ("c", &["b"]), ("d", &["c"])]);
+        let order = g.top_order().expect("order");
+        assert_eq!(order, ["a", "b", "c", "d"]);
+        let prio = by_critical_path(&order, &g);
+        assert_eq!(prio, ["b", "c", "a", "d"]);
+        let mut s = Scheduler::new(prio, g, 4, HashSet::new(), 1);
+        let out = execute(
+            &mut s,
+            Arc::new(|_: &str, _| 0),
+            &mut BTreeSet::new,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.started, ["b", "c", "a", "d"]);
+    }
+
+    #[test]
+    fn more_waiting_packages_break_ties_between_equal_chains() {
+        // x and y both head a chain of two; three packages wait on y
+        let g = graph(&[
+            ("x", &[]),
+            ("y", &[]),
+            ("x1", &["x"]),
+            ("y1", &["y"]),
+            ("y2", &["y"]),
+            ("y3", &["y"]),
+        ]);
+        let order = g.top_order().expect("order");
+        let prio = by_critical_path(&order, &g);
+        assert_eq!(&prio[..2], ["y", "x"]);
+        // still a valid order: no package before what it depends on
+        for (i, p) in prio.iter().enumerate() {
+            for d in &g.ddeps[p] {
+                assert!(prio[..i].contains(d), "{p} before {d}");
+            }
+        }
     }
 
     #[test]

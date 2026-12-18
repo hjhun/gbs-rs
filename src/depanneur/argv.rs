@@ -50,6 +50,8 @@ pub fn parse(args: &[String], build_root: &Path) -> Result<BuildRun, String> {
     };
     let mut r = BuildRun {
         template_file: PathBuf::from(REPORT_TEMPLATE),
+        // GBS_SCHEDULE=depanneur keeps depanneur's order (dependencies first, then names)
+        depanneur_order: std::env::var("GBS_SCHEDULE").as_deref() == Ok("depanneur"),
         ..BuildRun::default()
     };
     let mut exclude_file = build_root.join("meta/exclude").display().to_string();
