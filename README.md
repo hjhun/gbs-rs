@@ -41,7 +41,7 @@ from the [Releases](https://github.com/hjhun/gbs-rs/releases) page, check the
 file and install it:
 
 ```
-v=2.1.1-6
+v=2.1.1-7
 cd /tmp
 curl -fLO https://github.com/hjhun/gbs-rs/releases/download/v$v/gbs-rs_${v}_amd64.deb
 curl -fLO https://github.com/hjhun/gbs-rs/releases/download/v$v/SHA256SUMS
