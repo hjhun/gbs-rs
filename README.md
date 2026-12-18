@@ -36,14 +36,23 @@ rest was left out.
 
 ### Debian package (Ubuntu 24.04 or newer)
 
-Download `gbs-rs_<version>_amd64.deb` or `..._arm64.deb` from the
-[Releases](https://github.com/hjhun/gbs-rs/releases) page, check it against
-`SHA256SUMS`, and install:
+Download `gbs-rs_<version>_amd64.deb` or `..._arm64.deb` and `SHA256SUMS`
+from the [Releases](https://github.com/hjhun/gbs-rs/releases) page, check the
+file and install it:
 
 ```
+v=2.1.1-6
+cd /tmp
+curl -fLO https://github.com/hjhun/gbs-rs/releases/download/v$v/gbs-rs_${v}_amd64.deb
+curl -fLO https://github.com/hjhun/gbs-rs/releases/download/v$v/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-sudo apt install ./gbs-rs_2.1.1-1_amd64.deb
+sudo apt install ./gbs-rs_${v}_amd64.deb
 ```
+
+Keep the file in a directory every user can read, such as `/tmp`. apt reads
+local packages as its `_apt` user; it cannot enter a home directory that
+is closed to other users (the Ubuntu default), so it falls back to root and
+prints "N: Download is performed unsandboxed as root".
 
 The package depends on the Tizen tools (`depanneur`, `git-buildpackage-rpm`,
 `librpm-tizen`), the same set as `gbs`, so the Tizen tools apt repository must
