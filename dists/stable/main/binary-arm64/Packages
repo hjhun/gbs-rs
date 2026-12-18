@@ -1,0 +1,26 @@
+Package: gbs-rs
+Architecture: arm64
+Version: 2.1.1-7
+Priority: optional
+Section: devel
+Maintainer: Hwankyu Jhun <36876573+hjhun@users.noreply.github.com>
+Installed-Size: 4164
+Depends: libc6 (>= 2.39), libgcc-s1, sudo, git, curl, depanneur (>= 0.16.30), git-buildpackage-rpm (>= 0.9.43+tizen20260625), librpm-tizen (>= 4.14.1.1.tizen20230628-20230828)
+Recommends: mic
+Suggests: gbs
+Filename: pool/main/g/gbs-rs/gbs-rs_2.1.1-7_arm64.deb
+Size: 1368108
+MD5sum: e00fc88da38e441e666d753debc1db66
+SHA1: 79711e8756765c2c552a1c76a5c8a753c604ee9e
+SHA256: 074fbb97c5b7bfa6513e2d738cc66445a6a166991f14349d564a188ee1d62fc5
+SHA512: 10dfd2f01d247326ab949508ebde9f04f2a884c36456f634ce2e4fb505a94f5cd6ac47cf7fbc3c3508a413d52768df672b773efc55e2216a08c575b445bce3b4
+Homepage: https://github.com/hjhun/gbs-rs
+Description: Rust port of the Tizen gbs build tool
+ gbs-rs has the same sub-commands and options as gbs, the Tizen git build
+ system command line tool, and reads the same ~/.gbs.conf. It is a single
+ native binary and never runs external tools through a shell.
+ .
+ It adds a shared RPM store (~/GBS-RPM) so that several build roots download
+ each binary package only once. The binary is installed as gbs-rs and can be
+ used next to gbs.
+

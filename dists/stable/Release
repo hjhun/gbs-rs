@@ -1,0 +1,27 @@
+Architectures: amd64 arm64
+Codename: stable
+Components: main
+Date: Fri, 18 Dec 2026 23:48:49 +0000
+Label: gbs-rs
+Origin: gbs-rs
+Suite: stable
+MD5Sum:
+ ab8c690fa753bd91f6871337338a541b             1227 main/binary-amd64/Packages
+ 153e00c517f499f35b99e8f0f83a64c1              798 main/binary-amd64/Packages.gz
+ 3171a4e3ee3855cd65c6b7c30fd38aa5             1227 main/binary-arm64/Packages
+ 34da7e0d3ef1b5d3a673d947d5e6e853              800 main/binary-arm64/Packages.gz
+SHA1:
+ fcd2c8fec7f24ef22818c74c7223110e61359ead             1227 main/binary-amd64/Packages
+ 609e7e39058314624db16ee81bda8589c453d978              798 main/binary-amd64/Packages.gz
+ 076c45e59010dff69899e746b8b2eb7afe9ab421             1227 main/binary-arm64/Packages
+ 4ecddfa9a3e8b73d1926973120ddddd2369c4fb6              800 main/binary-arm64/Packages.gz
+SHA256:
+ dcab2d0509295441ecf7d6dd195f7b076044ebed9c061e41282a7667a0e3b496             1227 main/binary-amd64/Packages
+ 228eb221f79350cb0121fb748a4a3cc9500f8309df155ebc0793c7850eafdcce              798 main/binary-amd64/Packages.gz
+ 6c9b59f3e0ccba24df01daba430f3a336b8de26b98265a6f104037adfbcfc579             1227 main/binary-arm64/Packages
+ a95868c2c12f04e05f1232a3aad746670ecf0b582c54df766f78994d4cf0671a              800 main/binary-arm64/Packages.gz
+SHA512:
+ 567c17c0a66b252e258290e7f24aca184981a569028558ae53e24b4d4645569d491f75586692647648d62837c5307adf78324f0fe6ce031e96fdfea1956998f3             1227 main/binary-amd64/Packages
+ fa148f18719e9e1a341d1dade0631006133b014a0ce5b008f326e7e5e39418b42bc3e2f6521ca62dccd33e9d10c0632a15d629020450f953b71d6fe98479b72f              798 main/binary-amd64/Packages.gz
+ 1d4b37d38ed8308ac2fabe6f68763d22e1c36141f40e68e4b03d56c40cecaad709d9c3e52474f9d6936df572acaa28fd78642f045897e4365e432b57eb49e2be             1227 main/binary-arm64/Packages
+ b67508c1afecd882b01ce20dcb292f75c9d45dd4a8e0bff4b4e2c1aa4621c8e473381dfb5167807ae41777c214a1772c4aef76a1fb9868e50be5a1f48b61bfd4              800 main/binary-arm64/Packages.gz
