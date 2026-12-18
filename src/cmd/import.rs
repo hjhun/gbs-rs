@@ -2,6 +2,7 @@
 use crate::cli::ImportArgs;
 use crate::conf::Config;
 use crate::error::{gbs, Result};
+use crate::rpm_import::{self, Outcome};
 use crate::util::{self, abspath, s};
 use crate::{log, proc};
 use std::path::Path;
@@ -77,6 +78,35 @@ fn import_one(conf: &Config, args: &ImportArgs, path: &str, debug: bool) -> Resu
         Path::new("/usr/bin/pristine-tar").exists(),
     )?;
     let srpm = argv[0] == "git-import-srpm";
+    if srpm
+        && path.ends_with(".src.rpm")
+        && std::env::var("GBS_GBP").map_or(true, |v| v != "external")
+    {
+        let opts = rpm_import::Options {
+            srpm: path.into(),
+            packaging_dir: conf.packaging_dir(&args.packaging_dir)?,
+            upstream_branch: conf.arg_or(&args.upstream_branch, "upstream_branch")?,
+            upstream_tag: util::to_gbp_format(&conf.arg_or(&args.upstream_tag, "upstream_tag")?),
+            tmp_dir: tmp.path().into(),
+            filters: args.filter.clone(),
+            pristine_tar: !args.no_pristine_tar && Path::new("/usr/bin/pristine-tar").exists(),
+            vcs_tag: args.upstream_vcs_tag.clone(),
+            allow_same_version: args.allow_same_version,
+            native: args.native,
+            orphan_packaging: args.orphan_packaging,
+            patch_import: !args.no_patch_import,
+        };
+        match rpm_import::run_import(&opts) {
+            Ok(Outcome::Done) => return Ok(()),
+            Ok(Outcome::Unsupported(why)) => {
+                log::debug(&format!("git-import-srpm fallback: {why}"))
+            }
+            Err(e) => {
+                log::error(&e.to_string());
+                return gbs(format!("Failed to import {path}"));
+            }
+        }
+    }
     match proc::run(&argv, None)? {
         0 => Ok(()),
         2 if srpm => {

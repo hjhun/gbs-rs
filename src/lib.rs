@@ -16,6 +16,8 @@ pub mod native_export;
 pub mod patchgen;
 pub mod proc;
 pub mod repo;
+pub mod rpm_ch;
+pub mod rpm_import;
 pub mod rpm_store;
 pub mod safe_url;
 pub mod spec;

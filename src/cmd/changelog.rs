@@ -3,6 +3,7 @@ use crate::cli::ChangelogArgs;
 use crate::conf::Config;
 use crate::error::{gbs, Result};
 use crate::git::Repo;
+use crate::rpm_ch::{self, Outcome};
 use crate::util;
 use crate::{log, proc};
 
@@ -32,6 +33,30 @@ pub fn main(conf: &Config, args: ChangelogArgs) -> Result<()> {
         .into_iter()
         .next()
         .unwrap_or_else(|| "CHANGES".into());
+    if std::env::var("GBS_GBP").map_or(true, |v| v != "external") {
+        let opts = rpm_ch::Options {
+            repo: repo.path.clone(),
+            spec_file: spec.clone(),
+            changelog_file: file.clone(),
+            editor_cmd: util::editor_cmd(conf),
+            since: args.since.clone(),
+            all: args.all,
+            message: args.message.clone(),
+        };
+        match rpm_ch::run(&opts) {
+            Ok(Outcome::Done) => {
+                log::info("Change log has been updated.");
+                return Ok(());
+            }
+            Ok(Outcome::Unsupported(why)) => {
+                log::debug(&format!("git-rpm-ch fallback: {why}"));
+            }
+            Err(e) => {
+                log::error(&e.to_string());
+                return gbs("Change log has not been updated");
+            }
+        }
+    }
     let mut argv = vec![
         "git-rpm-ch".to_string(),
         "--color-scheme=magenta:green:yellow:red".into(),
