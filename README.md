@@ -34,6 +34,22 @@ rest was left out.
 
 ## Install
 
+### apt repository (Ubuntu 24.04 or newer)
+
+Register the signed repository once; `apt upgrade` then picks up new
+releases:
+
+```
+curl -fsSL https://hjhun.github.io/gbs-rs/gbs-rs.gpg |
+    sudo tee /usr/share/keyrings/gbs-rs.gpg > /dev/null
+echo "deb [signed-by=/usr/share/keyrings/gbs-rs.gpg] https://hjhun.github.io/gbs-rs stable main" |
+    sudo tee /etc/apt/sources.list.d/gbs-rs.list
+sudo apt update && sudo apt install gbs-rs
+```
+
+The repository key is `92C5312F274ECD04F5A07AEB2D0CA91EEC4E2FF6`
+(`gpg --show-keys /usr/share/keyrings/gbs-rs.gpg`).
+
 ### Debian package (Ubuntu 24.04 or newer)
 
 Download `gbs-rs_<version>_amd64.deb` or `..._arm64.deb` and `SHA256SUMS`
@@ -41,7 +57,7 @@ from the [Releases](https://github.com/hjhun/gbs-rs/releases) page, check the
 file and install it:
 
 ```
-v=2.1.1-7
+v=2.1.1-8
 cd /tmp
 curl -fLO https://github.com/hjhun/gbs-rs/releases/download/v$v/gbs-rs_${v}_amd64.deb
 curl -fLO https://github.com/hjhun/gbs-rs/releases/download/v$v/SHA256SUMS

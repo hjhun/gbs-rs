@@ -57,6 +57,23 @@ apply outside Debian.
 3. `.github/workflows/release.yml` runs fmt, clippy and tests, builds amd64 and
    arm64 packages, runs lintian and a smoke test, and creates the GitHub Release
    with both `.deb` files and `SHA256SUMS`.
+4. Its `apt` job adds both packages to the signed apt repository on the
+   `gh-pages` branch (served at https://hjhun.github.io/gbs-rs) with
+   `packaging/apt/update-repo.sh`. Older versions stay in `pool/`.
+
+## apt repository
+
+* Signing key: ed25519, sign only, no expiry, fingerprint
+  `92C5312F274ECD04F5A07AEB2D0CA91EEC4E2FF6`. The private key exists only
+  as the Actions secret `APT_SIGNING_KEY`; the public key is `gbs-rs.gpg`
+  (binary, for `signed-by`) and `gbs-rs.asc` at the repository root.
+* To rotate it, create a new key, replace the secret, re-run
+  `update-repo.sh` on the `gh-pages` checkout and tell users to fetch
+  `gbs-rs.gpg` again.
+* Local check without root:
+  `update-repo.sh site dist/*.deb` with a throwaway `GNUPGHOME`, then
+  `apt-get -o Dir::Etc::sourcelist=... -o Dir::State=... update` against
+  `file://$PWD/site`.
 
 `.github/workflows/ci.yml` runs fmt, clippy and tests on every push and pull request.
 Third-party actions are pinned to commit SHAs.
