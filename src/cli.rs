@@ -98,6 +98,12 @@ pub enum RpmStoreAction {
         /// never remove files modified within this many hours
         #[arg(long, default_value_t = 24)]
         grace_hours: u64,
+        /// only this profile's view (a profile section name or its directory name)
+        #[arg(long)]
+        profile: Option<String>,
+        /// also remove repositories no profile uses
+        #[arg(long)]
+        unused_repos: bool,
     },
 }
 

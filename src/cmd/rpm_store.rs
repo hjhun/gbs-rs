@@ -44,11 +44,16 @@ fn mib(bytes: u64) -> String {
 
 fn status(store: &Store, dir: &Path) -> Result<()> {
     log::info(&format!("rpm store: {}", dir.display()));
-    let repos = store.status(KEEP_VERSIONS)?;
+    let st = store.status(KEEP_VERSIONS)?;
     let (mut files, mut bytes, mut old) = (0, 0, 0);
-    for r in &repos {
+    for r in &st.repos {
+        let users = if r.profiles.is_empty() {
+            "no profile".to_string()
+        } else {
+            r.profiles.join(", ")
+        };
         log::info(&format!(
-            "  {}: {} files, {}, {} older than the newest {KEEP_VERSIONS}",
+            "  {}: {} files, {}, {} older than the newest {KEEP_VERSIONS} ({users})",
             r.id,
             r.files,
             mib(r.bytes),
@@ -62,6 +67,18 @@ fn status(store: &Store, dir: &Path) -> Result<()> {
         "total: {files} files, {}, {old} prunable",
         mib(bytes)
     ));
+    for p in &st.profiles {
+        log::info(&format!(
+            "profile {}: {} files, {}, {} older than the newest {KEEP_VERSIONS}",
+            p.name,
+            p.files,
+            mib(p.bytes),
+            p.old
+        ));
+        for (id, url) in &p.repos {
+            log::info(&format!("    {id} {url}"));
+        }
+    }
     Ok(())
 }
 
@@ -113,8 +130,19 @@ pub fn main(conf: &Config, args: RpmStoreArgs) -> Result<()> {
     match args.action {
         RpmStoreAction::Status => status(&store, &dir),
         RpmStoreAction::Migrate { roots, dry_run } => migrate(&store, roots, dry_run),
-        RpmStoreAction::Prune { keep, grace_hours } => {
-            let n = store.prune(keep, Duration::from_secs(grace_hours * 3600))?;
+        RpmStoreAction::Prune {
+            keep,
+            grace_hours,
+            profile,
+            unused_repos,
+        } => {
+            let profile = profile.map(|p| crate::rpm_store::profile_dir_name(&p));
+            let n = store.prune(
+                profile.as_deref(),
+                keep,
+                Duration::from_secs(grace_hours * 3600),
+                unused_repos,
+            )?;
             log::info(&format!("pruned {n} RPMs from {}", dir.display()));
             Ok(())
         }

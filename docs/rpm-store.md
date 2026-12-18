@@ -74,6 +74,37 @@ usual default), but can rename them, and obs-build already follows symlinks in
 this directory. If the store is on another file system the file is copied to a
 temporary name and renamed into place.
 
+## Profiles
+
+The files are kept once per repository URL, and every build profile has a
+view of the repositories it uses:
+
+```
+~/GBS-RPM/
+  <md5 of repo URL>/<name-version-release.arch>.rpm      the files
+  profiles/<profile>/repos                               "<md5> <repo URL>" (no credentials)
+  profiles/<profile>/<md5>/<rpm>  -> ../../../<md5>/<rpm>  what the profile keeps
+```
+
+* **Reuse.** A build root only gets links for the repositories of the profile
+  it is built with (before, every stored repository was linked into every root).
+  Two profiles that share a repository (for example Base) share its files.
+* **Update.** The profile's repositories are those of its latest build. When a
+  profile moves to another snapshot URL its view of the old URL goes away; the
+  old files are removed after the 24 h grace period unless another profile
+  still uses that URL.
+* **Old versions.** After each build the profile keeps the newest 2 versions
+  per (name, arch) in its view. A file is deleted when no profile keeps it
+  (and it is older than the grace period), so one profile never removes what
+  another profile still keeps.
+* **Repositories no profile has claimed** (an existing store before its first
+  profile build, or `-R` repositories of other roots) follow the old rule
+  (newest 2 versions) and are removed entirely by `prune --unused-repos`.
+* **No profile.** The directory name is the profile section name without
+  `profile.`; builds without one use `_default`.
+* An existing store needs no migration: the first build of a profile creates
+  its view from the files already there.
+
 ## Configuration
 
 In `~/.gbs.conf`:
@@ -99,9 +130,9 @@ info: rpm store after build: absorbed 4, linked 0, pruned 12
 
 | Task | How |
 |---|---|
-| See size and old versions | `gbs-rs rpm-store status` |
+| See size, profiles and old versions | `gbs-rs rpm-store status` |
 | Move existing per-root caches into the store | `gbs-rs rpm-store migrate --dry-run`, then `gbs-rs rpm-store migrate [ROOT...]` (default roots: `~/GBS-ROOT` and `~/GBS-ROOT-*`). Only moves files and leaves links; nothing is downloaded. |
-| Remove old versions now | `gbs-rs rpm-store prune [--keep N] [--grace-hours H]` (defaults 2 and 24) |
+| Remove old versions now | `gbs-rs rpm-store prune [--profile NAME] [--keep N] [--grace-hours H] [--unused-repos]` (defaults 2 and 24; `--profile` limits it to one profile's view, `--unused-repos` also removes repositories no profile uses) |
 | Start from scratch | delete `~/GBS-RPM`; roots keep dangling links that the next build removes |
 | Stop using it | set `rpm_cache =`; links in old roots keep working while the store exists |
 | Move it | change `rpm_cache`; copy the directory first to avoid re-downloading |

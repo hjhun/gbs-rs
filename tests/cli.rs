@@ -2487,9 +2487,28 @@ fn upstream_export_without_tag_fails_with_hint() {
     assert!(text(&o).contains("Generating upstream tarball and/or generating patches failed"));
 }
 
-const FAKE_DOWNLOAD: &str = r#"d="$TIZEN_BUILD_ROOT/local/cache/a1ef8c55250cb542842d7cf555564835"
+const FAKE_DOWNLOAD: &str = r#"for a in "$@"; do case "$a" in --repository=*) u="${a#--repository=}"; break;; esac; done
+id=$(printf %s "$u" | md5sum | cut -d' ' -f1)
+d="$TIZEN_BUILD_ROOT/local/cache/$id"
 mkdir -p "$d"
 if [ -e "$d/p-1-1.1.x86_64.rpm" ]; then echo reused >> "$REC.dl"; else echo data > "$d/p-1-1.1.x86_64.rpm"; echo fetched >> "$REC.dl"; fi"#;
+
+/// Builds with the repositories of the profile on the command line, as a real build has.
+fn build_with_repos(e: &Env, r: &Path, root: &str) -> Output {
+    let root = e.home().join(root);
+    e.run(
+        r,
+        &[
+            "build",
+            "-A",
+            "x86_64",
+            "--spec-check",
+            "off",
+            "-B",
+            root.to_str().unwrap(),
+        ],
+    )
+}
 
 fn build_in(e: &Env, r: &Path, root: &str) -> Output {
     let root = e.home().join(root);
@@ -2508,21 +2527,47 @@ fn build_in(e: &Env, r: &Path, root: &str) -> Output {
     )
 }
 
+/// The RPM the fake depanneur downloaded, wherever the store keeps it.
+fn stored_rpm(e: &Env) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(e.home().join("GBS-RPM"))
+        .ok()?
+        .flatten()
+        .map(|d| d.path().join("p-1-1.1.x86_64.rpm"))
+        .find(|p| p.is_file())
+}
+
 #[test]
 fn rpm_store_shares_a_download_between_build_roots() {
     let e = Env::new();
     e.fake("depanneur", FAKE_DOWNLOAD);
     let r = e.repo();
-    let o = build_in(&e, &r, "br1");
+    let o = build_with_repos(&e, &r, "br1");
     assert!(o.status.success(), "{}", text(&o));
-    let stored = e
+    assert!(stored_rpm(&e).is_some(), "{}", text(&o));
+    let manifest = e.home().join("GBS-RPM/profiles/t/repos");
+    assert!(manifest.is_file(), "{}", text(&o));
+    let id = stored_rpm(&e)
+        .unwrap()
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_owned();
+    assert!(std::fs::read_to_string(&manifest)
+        .unwrap()
+        .contains(id.to_str().unwrap()));
+    assert!(e
         .home()
-        .join("GBS-RPM/a1ef8c55250cb542842d7cf555564835/p-1-1.1.x86_64.rpm");
-    assert!(stored.is_file(), "{}", text(&o));
-    let o = build_in(&e, &r, "br2");
+        .join("GBS-RPM/profiles/t")
+        .join(&id)
+        .join("p-1-1.1.x86_64.rpm")
+        .exists());
+    let o = build_with_repos(&e, &r, "br2");
     assert!(o.status.success(), "{}", text(&o));
     let dl = fs::read_to_string(format!("{}.dl", e.rec().display())).unwrap();
     assert_eq!(dl, "fetched\nreused\n", "{}", text(&o));
+    let st = e.run(e.dir.path(), &["rpm-store", "status"]);
+    assert!(text(&st).contains("profile t: 1 files"), "{}", text(&st));
 }
 
 #[test]
@@ -2530,12 +2575,9 @@ fn rpm_store_keeps_downloads_of_a_failed_build() {
     let e = Env::new();
     e.fake("depanneur", &format!("{FAKE_DOWNLOAD}\nexit 3"));
     let r = e.repo();
-    let o = build_in(&e, &r, "br1");
+    let o = build_with_repos(&e, &r, "br1");
     assert!(!o.status.success());
-    assert!(e
-        .home()
-        .join("GBS-RPM/a1ef8c55250cb542842d7cf555564835/p-1-1.1.x86_64.rpm")
-        .is_file());
+    assert!(stored_rpm(&e).is_some());
 }
 
 #[test]

@@ -558,15 +558,19 @@ fn build_one(conf: &Config, a: &BuildArgs, env: &BuildEnv, t: &Target) -> Result
     log::debug(&format!("running {}", argv[0]));
     let store = rpm_store(conf);
     let root = abspath(&t.buildroot);
+    let scope = rpm_store::Scope::new(&profile.name, &repository_args(&argv));
     if let Some(st) = &store {
-        rpm_store::best_effort("before build", st.prepare(&root));
+        rpm_store::best_effort("before build", st.prepare(&root, &scope));
     }
     let code = match native_build(&argv, &root) {
         Some(code) => Ok(code),
         None => proc::run(&argv, None),
     };
     if let Some(st) = &store {
-        rpm_store::best_effort("after build", st.finish(&root, KEEP_VERSIONS, PRUNE_GRACE));
+        rpm_store::best_effort(
+            "after build",
+            st.finish(&root, &scope, KEEP_VERSIONS, PRUNE_GRACE),
+        );
     }
     code
 }
@@ -605,6 +609,20 @@ fn native_build(argv: &[String], root: &Path) -> Option<i32> {
             Some(1)
         }
     }
+}
+
+/// The `--repository` values of a depanneur command line.
+fn repository_args(argv: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        if let Some(v) = a.strip_prefix("--repository=") {
+            out.push(v.to_string());
+        } else if a == "--repository" {
+            out.extend(it.next().cloned());
+        }
+    }
+    out
 }
 
 /// The shared RPM store from `[general] rpm_cache`; an empty value turns it off.
