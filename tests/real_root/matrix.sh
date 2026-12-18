@@ -8,7 +8,8 @@
 #   native   in process, fresh root                 (full init + prefetch)
 #   rebuild  in process, same root again            (init skip expected)
 #   noinit   in process, --noinit
-#   incr     in process, --incremental
+#   incr     in process, --incremental (skips %prep like Perl gbs, so a
+#            package that generates sources in %prep fails here too)
 # and compares the RPMs of "perl" and "native" (names, file lists, requires,
 # provides). Repositories, profile and build conf come from gbs.conf as for
 # any build; pass -P etc. through GBS_RS_ARGS. Needs sudo (asked once).

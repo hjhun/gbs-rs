@@ -190,7 +190,9 @@ fn plan_with(
         skip: false,
         state: None,
     };
-    if !eligible(o, inv) || !inv.scratch.is_dir() {
+    // a missing scratch directory (a new root) still gets a fingerprint, so
+    // the build that creates it records its initialisation for the next one
+    if !eligible(o, inv) {
         return none;
     }
     let store_dir = o.build_root.join("local/cache/.gbs-rs-init");
@@ -369,6 +371,22 @@ mod tests {
         assert!(!plan_with(&o, &job, &inv, 0, &Static("<repomd rev='2'/>")).skip);
         std::fs::write(d.path().join("p.spec"), "Name: p\nBuildRequires: z\n").unwrap();
         assert!(!plan_with(&o, &job, &inv, 0, &f).skip);
+    }
+
+    #[test]
+    fn the_first_build_on_a_fresh_root_records_its_initialisation() {
+        let d = tempfile::tempdir().unwrap();
+        let (o, job, inv) = setup(d.path());
+        let f = Static("<repomd/>");
+        // a new build root: build creates the scratch directory itself
+        std::fs::remove_dir_all(&inv.scratch).unwrap();
+        let p = plan_with(&o, &job, &inv, 0, &f);
+        assert!(!p.skip);
+        std::fs::create_dir_all(inv.scratch.join(".build")).unwrap();
+        std::fs::write(inv.scratch.join(".guessed_dist"), "c").unwrap();
+        std::fs::write(&inv.logpath, "now finalizing build dir...\n").unwrap();
+        p.record(&inv);
+        assert!(plan_with(&o, &job, &inv, 0, &f).skip, "second build");
     }
 
     #[test]
