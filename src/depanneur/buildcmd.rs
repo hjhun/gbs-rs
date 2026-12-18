@@ -76,6 +76,8 @@ pub struct Job {
     pub skipsrcrpm: bool,
     /// The package is listed in the not-export file.
     pub in_not_export_list: bool,
+    /// Binary packages the spec produces.
+    pub subpacks: Vec<String>,
     /// The incremental build directory already exists in the build root.
     pub builddir_exists: bool,
     /// Source archive named by the spec (`Source0`), if any.

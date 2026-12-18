@@ -581,6 +581,7 @@ pub fn run(r: &BuildRun, sudo: Arc<dyn Sudo>, fetcher: &dyn Fetcher) -> Result<O
                 filename: p.filename.clone(),
                 skipsrcrpm: truthy(p.skipsrcrpm.as_deref()),
                 in_not_export_list: not_export.iter().any(|n| n == name),
+                subpacks: p.subpacks.clone(),
                 source: p.source.clone(),
                 project_base_path: p.project_base_path.clone().unwrap_or_default(),
                 index: started.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,

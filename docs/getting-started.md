@@ -70,8 +70,10 @@ packages separately.
 |---|---|
 | `TIZEN_BUILD_ROOT` | build root when `-B` is not given |
 | `GBS_DATA_DIR` | directory holding `mapping.conf`; default search: `/usr/share/gbs-rs`, then `/usr/share/gbs` |
-| `GBS_GBP` | `external` forces the gbp tools for export |
+| `GBS_GBP` | `external` forces the gbp tools for export, changelog and `.src.rpm` import |
 | `GBS_DEPANNEUR` | `external` forces the Perl `depanneur` for `gbs depends` and `gbs build` (both run in process by default and fall back to Perl for unsupported options) |
+| `GBS_INIT_SKIP` | `0` always runs the build-root initialization of `gbs build` |
+| `GBS_RPMLIST` | `0` leaves dependency expansion to `init_buildsystem` |
 | `GBS_MANIFEST_URL` | manifest repository for `--full-build` / `--deps-build` |
 | `VIRTUAL_ENV` | prefix containing `usr/bin/depanneur` |
 | `HOME` | must be absolute; `~` in config paths expands to it |

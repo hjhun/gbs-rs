@@ -2,11 +2,13 @@
 //! of depanneur), plus the process-level pieces around a build: the `sudo`
 //! keep-alive and the interrupt handling.
 use super::buildcmd::{build_invocation, BuildOptions, Job};
+use super::initskip;
 use super::mounts::{
     builddir, cleanup_build_root_mounts, in_container, mount_incremental, mount_not_export,
     unmount_source,
 };
 use super::results::{finish_package, Shared, Sudo};
+use super::rpmlist;
 use crate::log;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,10 +37,17 @@ pub fn build_package(env: &Env, job: &Job, thread: usize) -> i32 {
     if env.term.load(Ordering::SeqCst) {
         return -1;
     }
-    let inv = {
+    let mut inv = {
         let mut cleaned = env.cleaned.lock().expect("cleaned list");
         build_invocation(o, job, thread, &mut cleaned)
     };
+    let init = initskip::plan(o, job, &inv, thread);
+    init.apply(&mut inv);
+    if !init.skip {
+        if let Some(list) = rpmlist::prepare(o, &inv, thread) {
+            rpmlist::apply(&mut inv, &list);
+        }
+    }
     let position = if job.count > 0 {
         format!("[{}/{}] ", job.index, job.count)
     } else {
@@ -68,6 +77,7 @@ pub fn build_package(env: &Env, job: &Job, thread: usize) -> i32 {
         mount_not_export(o, job, &inv.scratch, env.sudo);
     }
     let ret = run(&inv.main);
+    init.record(&inv);
     if o.incremental {
         unmount_source(
             o,
